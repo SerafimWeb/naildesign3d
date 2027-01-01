@@ -1,0 +1,22 @@
+# NAILPAINT em selvamkt.com.br/nail3d/.
+# A raiz do selvamkt.com.br manda uma CSP própria que as subpastas herdam: aqui ela é trocada pela do jogo.
+# O jogo é 100% local (Three.js + som sintetizado): nada de rede além do próprio site.
+<IfModule mod_headers.c>
+  Header always unset Content-Security-Policy
+  Header always set Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
+  Header always set X-Content-Type-Options "nosniff"
+</IfModule>
+
+<IfModule mod_mime.c>
+  AddType application/javascript .js .mjs
+  AddType text/css .css
+  AddType application/manifest+json .webmanifest
+</IfModule>
+
+# O index.html muda a cada deploy e aponta para assets com hash: sem cache. Os assets podem ficar 1 ano.
+<IfModule mod_expires.c>
+  ExpiresActive On
+  ExpiresByType text/html "access plus 0 seconds"
+  ExpiresByType application/javascript "access plus 1 year"
+  ExpiresByType text/css "access plus 1 year"
+</IfModule>

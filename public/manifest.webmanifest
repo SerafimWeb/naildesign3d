@@ -1,0 +1,10 @@
+{
+  "name": "NAILPAINT",
+  "short_name": "NAILPAINT",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#140811",
+  "theme_color": "#140811",
+  "scope": "./"
+}

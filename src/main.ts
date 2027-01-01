@@ -1,0 +1,666 @@
+import './style.css';
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import type { Layer, Snap } from './finger';
+import { Hand, FINGER_NAMES } from './hand';
+import type { Finish } from './paint';
+import { makeOrder, orderTitle, designBox, type Order } from './targets';
+import { scoreHand } from './score';
+import * as sfx from './audio';
+
+type Tool = 'clean' | 'swab' | 'push' | 'cutter' | 'file' | 'buff' | 'polish' | 'detail' | 'spread';
+type Mode = 'desafio' | 'livre';
+
+const CHALLENGE_SECONDS = 600; // 10 minutos para as 5 unhas
+const HISTORY_LIMIT = 8;
+const UV_MS = 3500;
+const BLOW_BOOST = 5;
+// Raio de cada ferramenta em pixels da textura (a unha tem ~220 px de largura).
+const RADIUS: Record<Tool, number> = {
+  clean: 40,
+  swab: 11,
+  push: 12,
+  cutter: 0,
+  file: 22,
+  buff: 36,
+  polish: 30,
+  detail: 8,
+  spread: 28,
+};
+const SCRUB: Record<Tool, 'sand' | 'brush' | 'wipe' | null> = {
+  clean: 'wipe',
+  swab: 'wipe',
+  push: 'wipe',
+  cutter: null,
+  file: 'sand',
+  buff: 'wipe',
+  polish: 'brush',
+  detail: 'brush',
+  spread: 'brush',
+};
+// Camadas que cada ferramenta muda (o desfazer guarda só o necessário).
+const LAYERS: Record<Tool, Layer[]> = {
+  clean: ['old'],
+  swab: ['old'],
+  push: ['cuticle'],
+  cutter: ['nailMask'],
+  file: ['nailMask', 'rough'],
+  buff: ['rough'],
+  polish: [],
+  detail: [],
+  spread: [],
+};
+const HINT: Record<Tool, string> = {
+  clean: 'Algodão com acetona: tira o esmalte velho',
+  swab: 'Cotonete: limpa tinta e sangue da pele',
+  push: 'Cutícula: empurre com calma. Força demais machuca!',
+  cutter: 'Cortar: arraste uma linha na ponta. Rente demais machuca',
+  file: 'Lixa: dê o formato pedido com paciência',
+  buff: 'Buffer: dá brilho à unha natural',
+  polish: 'Esmalte: comece perto da cutícula e puxe até a ponta',
+  detail: 'Pincel fino: detalhes e acabamento',
+  spread: 'Espalhar: arraste o esmalte ainda molhado',
+};
+const PALETTE = [
+  '#e0457b', '#ff8fa3', '#fbf4f1', '#b3122e', '#5b0f22', '#f5c542',
+  '#c9b6ff', '#7fd3d1', '#1f1f24', '#2c5f8a', '#d8a0a0', '#c99f88',
+];
+
+function el<T extends HTMLElement = HTMLElement>(id: string): T {
+  const node = document.getElementById(id);
+  if (!node) throw new Error(`Elemento #${id} não encontrado`);
+  return node as T;
+}
+
+// Estado ------------------------------------------------------------------
+
+function loadCoins(): number {
+  try {
+    return Number(localStorage.getItem('nailpaint.coins') ?? 0) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+function saveCoins(): void {
+  try {
+    localStorage.setItem('nailpaint.coins', String(state.coins));
+  } catch {
+    /* armazenamento indisponível: segue só na sessão */
+  }
+}
+
+const state = {
+  tool: 'clean' as Tool,
+  grit: 180 as 80 | 180 | 240,
+  color: PALETTE[0],
+  finish: 'cremoso' as Finish,
+  mode: 'desafio' as Mode,
+  order: null as Order | null,
+  active: -1, // -1 = vista da mão inteira
+  guide: true,
+  roundEnd: 0,
+  roundActive: false,
+  curing: false,
+  blowing: false,
+  coins: loadCoins(),
+};
+
+const history: Snap[] = [];
+
+// Cena 3D -----------------------------------------------------------------
+
+const stage = el('stage');
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.toneMapping = THREE.NeutralToneMapping;
+renderer.toneMappingExposure = 1.0;
+stage.prepend(renderer.domElement);
+const dom = renderer.domElement;
+
+const scene = new THREE.Scene();
+const pmrem = new THREE.PMREMGenerator(renderer);
+scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.85;
+
+const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 80);
+
+const key = new THREE.DirectionalLight(0xfff4ee, 1.6);
+key.position.set(-1.2, 2.2, 3);
+scene.add(key);
+const rim = new THREE.DirectionalLight(0xffd7e6, 0.5);
+rim.position.set(2, -1, 1.5);
+scene.add(rim);
+const uvLight = new THREE.PointLight(0x9a5cff, 0, 30);
+scene.add(uvLight);
+
+const hand = new Hand();
+// Mão deitada, dedos se afastando da câmera: a vista de quem faz a unha.
+const rig = new THREE.Group();
+rig.add(hand.group);
+rig.rotation.x = -0.5;
+scene.add(rig);
+
+function towelTexture(): THREE.CanvasTexture {
+  const cv = document.createElement('canvas');
+  cv.width = 256;
+  cv.height = 256;
+  const c = cv.getContext('2d');
+  if (!c) throw new Error('Canvas 2D indisponível');
+  const g = c.createRadialGradient(128, 110, 10, 128, 128, 200);
+  g.addColorStop(0, '#f3d0da');
+  g.addColorStop(1, '#a86a80');
+  c.fillStyle = g;
+  c.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 4000; i++) {
+    c.fillStyle = `rgba(255,255,255,${Math.random() * 0.06})`;
+    c.fillRect(Math.random() * 256, Math.random() * 256, 1, 1);
+  }
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+const towel = new THREE.Mesh(
+  new THREE.PlaneGeometry(16, 16),
+  new THREE.MeshStandardMaterial({ map: towelTexture(), roughness: 0.95 }),
+);
+towel.position.set(0, -1.5, -0.06);
+rig.add(towel);
+
+const ray = new THREE.Raycaster();
+const ndc = new THREE.Vector2();
+const camPos = new THREE.Vector3(0, 0, 12);
+const camLook = new THREE.Vector3();
+
+function cameraGoal(): { pos: THREE.Vector3; look: THREE.Vector3 } {
+  rig.updateMatrixWorld(true);
+  const a = camera.aspect;
+  if (state.active < 0) {
+    const look = rig.localToWorld(new THREE.Vector3(0.3, -1.3, 0));
+    const dist = Math.max(5.0 / 0.536, 5.4 / (0.536 * a));
+    return { pos: look.clone().add(new THREE.Vector3(0, 0, dist)), look };
+  }
+  const look = hand.nailCenter(state.active);
+  const dist = Math.max(3.2, 1.1 / (0.536 * a)) * hand.fingerScale(state.active);
+  return { pos: look.clone().add(new THREE.Vector3(0, 0, dist)), look };
+}
+
+const overlay = el<HTMLCanvasElement>('overlay');
+
+function resize(): void {
+  const w = stage.clientWidth || 320;
+  const h = stage.clientHeight || 480;
+  renderer.setSize(w, h);
+  overlay.width = w;
+  overlay.height = h;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+window.addEventListener('resize', resize);
+resize();
+{
+  const g = cameraGoal();
+  camPos.copy(g.pos);
+  camLook.copy(g.look);
+}
+
+// Interface ---------------------------------------------------------------
+
+const paletteEl = el('palette');
+for (const hex of PALETTE) {
+  const b = document.createElement('button');
+  b.className = 'swatch';
+  b.style.background = hex;
+  b.dataset.hex = hex;
+  b.setAttribute('aria-label', `Cor ${hex}`);
+  b.addEventListener('click', () => {
+    state.color = hex;
+    refreshChips();
+    sfx.tick();
+  });
+  paletteEl.appendChild(b);
+}
+
+const fingerBar = el('fingerBar');
+['✋ Mão', ...FINGER_NAMES].forEach((name, k) => {
+  const b = document.createElement('button');
+  b.textContent = name;
+  b.dataset.finger = String(k - 1);
+  b.addEventListener('click', () => {
+    focus(k - 1);
+    sfx.tick();
+  });
+  fingerBar.appendChild(b);
+});
+
+document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((b) => {
+  b.addEventListener('click', () => {
+    state.tool = b.dataset.tool as Tool;
+    refreshChips();
+    toast(HINT[state.tool]);
+    sfx.tick();
+  });
+});
+document.querySelectorAll<HTMLButtonElement>('[data-grit]').forEach((b) => {
+  b.addEventListener('click', () => {
+    state.grit = Number(b.dataset.grit) as 80 | 180 | 240;
+    refreshChips();
+    sfx.tick();
+  });
+});
+document.querySelectorAll<HTMLButtonElement>('[data-finish]').forEach((b) => {
+  b.addEventListener('click', () => {
+    state.finish = b.dataset.finish as Finish;
+    if (state.finish === 'gel') toast('Gel não seca no ar: cure na cabine UV');
+    refreshChips();
+    sfx.tick();
+  });
+});
+
+function refreshChips(): void {
+  document.querySelectorAll<HTMLElement>('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === state.tool));
+  document.querySelectorAll<HTMLElement>('[data-grit]').forEach((b) => b.classList.toggle('on', Number(b.dataset.grit) === state.grit));
+  document.querySelectorAll<HTMLElement>('[data-finish]').forEach((b) => b.classList.toggle('on', b.dataset.finish === state.finish));
+  paletteEl.querySelectorAll<HTMLElement>('.swatch').forEach((s) => s.classList.toggle('on', s.dataset.hex === state.color));
+  fingerBar.querySelectorAll<HTMLElement>('button').forEach((b) => b.classList.toggle('on', Number(b.dataset.finger) === state.active));
+  el('rowGrit').classList.toggle('hidden', state.tool !== 'file');
+  el('rowColor').classList.toggle('hidden', state.tool !== 'polish' && state.tool !== 'detail');
+  el('topcoat').textContent = hand.fingers[0].topcoat ? 'Top coat ✓' : 'Top coat';
+  el('guide').textContent = state.guide ? 'Guia ✓' : 'Guia';
+  el('guide').classList.toggle('hidden', state.mode !== 'desafio');
+  el('btnFinish').classList.toggle('hidden', state.mode !== 'desafio');
+  el('timer').classList.toggle('hidden', state.mode !== 'desafio');
+  el('modeChallenge').classList.toggle('on', state.mode === 'desafio');
+  el('modeFree').classList.toggle('on', state.mode === 'livre');
+  el('coins').textContent = `${state.coins} moedas`;
+}
+
+let toastTimer = 0;
+function toast(msg: string): void {
+  const t = el('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => t.classList.remove('show'), 2000);
+}
+
+function drawThumb(): void {
+  const cv = el<HTMLCanvasElement>('targetPreview');
+  const c = cv.getContext('2d');
+  if (!c) return;
+  c.clearRect(0, 0, cv.width, cv.height);
+  const o = state.order;
+  if (!o) return;
+  const box = designBox(o.length);
+  const scale = Math.min(cv.width / box.w, cv.height / box.h);
+  const w = box.w * scale;
+  const h = box.h * scale;
+  const x = (cv.width - w) / 2;
+  const y = (cv.height - h) / 2;
+  c.drawImage(o.target, box.x, box.y, box.w, box.h, x, y, w, h);
+  c.globalCompositeOperation = 'destination-in';
+  c.drawImage(o.mask, box.x, box.y, box.w, box.h, x, y, w, h);
+  c.globalCompositeOperation = 'source-over';
+}
+
+function applyGuide(): void {
+  const pts = state.mode === 'desafio' && state.guide && state.order ? state.order.outline : null;
+  for (const f of hand.fingers) f.setGuide(pts);
+}
+
+function focus(i: number): void {
+  state.active = i;
+  refreshChips();
+  if (i >= 0) toast(`${FINGER_NAMES[i]}: ${HINT[state.tool]}`);
+}
+
+// Rodadas -----------------------------------------------------------------
+
+function startRound(): void {
+  if (state.mode === 'desafio') {
+    state.order = makeOrder(state.order ?? undefined);
+    el('briefLabel').textContent = 'A cliente pediu (nas 5 unhas)';
+    el('targetName').textContent = orderTitle(state.order);
+    el('targetDesc').textContent = state.order.preset.desc;
+    state.roundEnd = performance.now() + CHALLENGE_SECONDS * 1000;
+  } else {
+    state.order = null;
+    el('briefLabel').textContent = 'Modo livre';
+    el('targetName').textContent = 'Crie à vontade';
+    el('targetDesc').textContent = 'Sem tempo e sem nota. Toque em um dedo para começar.';
+  }
+  state.roundActive = true;
+  hand.reset();
+  history.length = 0;
+  applyGuide();
+  el('resultModal').classList.add('hidden');
+  drawThumb();
+  focus(-1);
+  toast('Toque em um dedo para começar');
+}
+
+function setMode(m: Mode): void {
+  state.mode = m;
+  startRound();
+}
+
+function starsFor(total: number): number {
+  if (total >= 90) return 5;
+  if (total >= 75) return 4;
+  if (total >= 60) return 3;
+  if (total >= 40) return 2;
+  return 1;
+}
+
+function finishRound(): void {
+  if (!state.roundActive || !state.order) return;
+  state.roundActive = false;
+  const s = scoreHand(hand, state.order);
+  const coins = Math.round(s.total / 2);
+  state.coins += coins;
+  saveCoins();
+
+  el('resultTitle').textContent =
+    s.injuries > 1 ? 'A cliente saiu machucada…' : s.total >= 75 ? 'Cliente encantada!' : s.total >= 50 ? 'Bom trabalho' : 'Dá para melhorar';
+  el('resultScore').textContent = `${s.total}/100`;
+  const stars = starsFor(s.total);
+  el('resultStars').textContent = '★'.repeat(stars) + '☆'.repeat(5 - stars);
+  const rows: [string, number, number][] = [
+    ['Desenho e cor', s.design, 30],
+    ['Formato e comprimento', s.shape, 20],
+    ['Harmonia entre as unhas', s.harmony, 15],
+    ['Pele limpa', s.clean, 10],
+    ['Cutículas', s.cuticle, 10],
+    [s.injuries ? `Cuidado (${s.injuries} machucado${s.injuries > 1 ? 's' : ''})` : 'Cuidado', s.care, 10],
+    ['Acabamento', s.finish, 5],
+  ];
+  el('resultBreakdown').innerHTML = rows.map(([k, v, m]) => `<li>${k}<b>${v}/${m}</b></li>`).join('');
+  el('resultCoins').textContent = `+${coins} moedas`;
+  el('resultModal').classList.remove('hidden');
+  sfx.chime();
+  refreshChips();
+}
+
+function updateTimer(): void {
+  const t = el('timer');
+  if (state.mode !== 'desafio') return;
+  if (!state.roundActive) {
+    t.textContent = '--:--';
+    return;
+  }
+  const left = Math.max(0, Math.ceil((state.roundEnd - performance.now()) / 1000));
+  t.textContent = `${String(Math.floor(left / 60)).padStart(2, '0')}:${String(left % 60).padStart(2, '0')}`;
+  t.classList.toggle('low', left <= 30);
+  if (left === 0) finishRound();
+}
+
+for (const f of hand.fingers) {
+  f.onInjury = (reason) => {
+    sfx.ouch();
+    navigator.vibrate?.([30, 40, 30]);
+    toast(reason === 'corte' ? 'Ai! Cortou rente demais. Limpe o sangue.' : 'Ai! Machucou a cutícula. Limpe com o cotonete.');
+  };
+}
+
+// Toque -------------------------------------------------------------------
+
+let painting = false;
+let lastPx: { x: number; y: number } | null = null;
+let cutStart: { x: number; y: number; sx: number; sy: number } | null = null;
+let cutEnd: { x: number; y: number; sx: number; sy: number } | null = null;
+
+function activeFinger() {
+  return state.active >= 0 ? hand.fingers[state.active] : null;
+}
+
+function isBrush(t: Tool): boolean {
+  return t === 'polish' || t === 'detail' || t === 'spread';
+}
+
+function setRay(e: PointerEvent): { sx: number; sy: number } {
+  const rect = dom.getBoundingClientRect();
+  const sx = e.clientX - rect.left;
+  const sy = e.clientY - rect.top;
+  ndc.set((sx / rect.width) * 2 - 1, -(sy / rect.height) * 2 + 1);
+  ray.setFromCamera(ndc, camera);
+  return { sx, sy };
+}
+
+function applyTool(x: number, y: number, force: number): void {
+  const f = activeFinger();
+  if (!f) return;
+  const r = RADIUS[state.tool];
+  switch (state.tool) {
+    case 'clean':
+      f.acetoneAt(x, y, r, 0.38);
+      break;
+    case 'swab':
+      f.acetoneAt(x, y, r, 0.45);
+      break;
+    case 'push':
+      f.pushAt(x, y, r, force);
+      break;
+    case 'file':
+      f.fileAt(x, y, r, state.grit);
+      break;
+    case 'buff':
+      f.buffAt(x, y, r);
+      break;
+    default:
+      break;
+  }
+}
+
+function applyStroke(x0: number, y0: number, x1: number, y1: number): void {
+  const f = activeFinger();
+  if (!f) return;
+  const r = RADIUS[state.tool];
+  if (isBrush(state.tool)) {
+    f.brush(x0, y0, x1, y1, r);
+    return;
+  }
+  const dist = Math.hypot(x1 - x0, y1 - y0);
+  // Força do empurrador: movimento brusco = mais força.
+  const force = Math.max(0.7, Math.min(2.4, 0.7 + dist / 12));
+  const step = Math.max(1, r * 0.3);
+  const n = Math.max(1, Math.ceil(dist / step));
+  for (let i = 0; i <= n; i++) {
+    const t = i / n;
+    applyTool(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, force);
+  }
+}
+
+function handleMove(e: PointerEvent): void {
+  const f = activeFinger();
+  if (!f) return;
+  const { sx, sy } = setRay(e);
+  const p = f.pick(ray, state.tool === 'file' || state.tool === 'cutter');
+  if (state.tool === 'cutter') {
+    if (p) cutEnd = { ...p, sx, sy };
+    drawCutPreview();
+    return;
+  }
+  if (!p) {
+    lastPx = null;
+    return;
+  }
+  const from = lastPx ?? p;
+  sfx.setIntensity(Math.hypot(p.x - from.x, p.y - from.y) / 10);
+  applyStroke(from.x, from.y, p.x, p.y);
+  lastPx = p;
+}
+
+function drawCutPreview(): void {
+  const c = overlay.getContext('2d');
+  if (!c) return;
+  c.clearRect(0, 0, overlay.width, overlay.height);
+  if (!cutStart || !cutEnd) return;
+  c.save();
+  c.setLineDash([8, 6]);
+  c.lineWidth = 2;
+  c.strokeStyle = 'rgba(255,255,255,0.9)';
+  c.shadowColor = 'rgba(0,0,0,0.5)';
+  c.shadowBlur = 3;
+  c.beginPath();
+  c.moveTo(cutStart.sx, cutStart.sy);
+  c.lineTo(cutEnd.sx, cutEnd.sy);
+  c.stroke();
+  c.restore();
+}
+
+dom.style.touchAction = 'none';
+
+dom.addEventListener('pointerdown', (e) => {
+  if (state.curing) return;
+  if (!state.roundActive) {
+    toast('Rodada encerrada: toque em Próxima cliente');
+    return;
+  }
+  if (state.active < 0) {
+    setRay(e);
+    const i = hand.pickFinger(ray);
+    if (i >= 0) focus(i);
+    return;
+  }
+  const f = activeFinger();
+  if (!f) return;
+  dom.setPointerCapture(e.pointerId);
+  painting = true;
+  lastPx = null;
+  history.push(f.snapshot(state.active, LAYERS[state.tool]));
+  if (history.length > HISTORY_LIMIT) history.shift();
+  if (state.tool === 'cutter') {
+    const { sx, sy } = setRay(e);
+    const p = f.pick(ray, true);
+    cutStart = p ? { ...p, sx, sy } : null;
+    cutEnd = cutStart;
+    return;
+  }
+  if (isBrush(state.tool)) {
+    f.beginBrush(state.tool === 'spread' ? null : state.color, state.finish, RADIUS[state.tool]);
+  }
+  const kind = SCRUB[state.tool];
+  if (kind) sfx.startScrub(kind);
+  navigator.vibrate?.(6);
+  handleMove(e);
+});
+
+dom.addEventListener('pointermove', (e) => {
+  if (!painting) return;
+  const events = e.getCoalescedEvents?.() ?? [e];
+  for (const ev of events) handleMove(ev);
+});
+
+function endStroke(e: PointerEvent): void {
+  if (!painting) return;
+  painting = false;
+  lastPx = null;
+  const f = activeFinger();
+  if (f && state.tool === 'cutter' && cutStart && cutEnd) {
+    if (f.cutLine(cutStart.x, cutStart.y, cutEnd.x, cutEnd.y)) {
+      sfx.snip();
+      navigator.vibrate?.(15);
+    }
+    cutStart = null;
+    cutEnd = null;
+    drawCutPreview();
+  }
+  if (f && state.tool === 'file') f.updateAllowed();
+  sfx.stopScrub();
+  if (dom.hasPointerCapture(e.pointerId)) dom.releasePointerCapture(e.pointerId);
+}
+dom.addEventListener('pointerup', endStroke);
+dom.addEventListener('pointercancel', endStroke);
+
+// Botões ------------------------------------------------------------------
+
+el('modeChallenge').addEventListener('click', () => setMode('desafio'));
+el('modeFree').addEventListener('click', () => setMode('livre'));
+el('newClient').addEventListener('click', () => startRound());
+el('resultNext').addEventListener('click', () => startRound());
+el('btnFinish').addEventListener('click', () => finishRound());
+el('topcoat').addEventListener('click', () => {
+  const on = !hand.fingers[0].topcoat;
+  for (const f of hand.fingers) f.setTopcoat(on);
+  toast(on ? 'Top coat aplicado nas 5 unhas' : 'Top coat removido');
+  refreshChips();
+  sfx.tick();
+});
+el('guide').addEventListener('click', () => {
+  state.guide = !state.guide;
+  applyGuide();
+  refreshChips();
+  sfx.tick();
+});
+el('undo').addEventListener('click', () => {
+  const s = history.pop();
+  if (!s) {
+    toast('Nada para desfazer');
+    return;
+  }
+  hand.fingers[s.finger].restore(s);
+  sfx.tick();
+});
+
+// Assoprar: segure o botão.
+const blowBtn = el('blow');
+const blowOn = (e: Event): void => {
+  e.preventDefault();
+  if (state.blowing) return;
+  state.blowing = true;
+  blowBtn.classList.add('on');
+  sfx.startScrub('blow');
+};
+const blowOff = (): void => {
+  if (!state.blowing) return;
+  state.blowing = false;
+  blowBtn.classList.remove('on');
+  sfx.stopScrub();
+};
+blowBtn.addEventListener('pointerdown', blowOn);
+blowBtn.addEventListener('pointerup', blowOff);
+blowBtn.addEventListener('pointerleave', blowOff);
+blowBtn.addEventListener('pointercancel', blowOff);
+
+// Cabine UV: cura o gel das 5 unhas.
+el('uv').addEventListener('click', () => {
+  if (state.curing) return;
+  state.curing = true;
+  el('uvGlow').classList.remove('hidden');
+  sfx.uvStart();
+  window.setTimeout(() => {
+    const n = hand.cure();
+    state.curing = false;
+    el('uvGlow').classList.add('hidden');
+    sfx.uvStop();
+    toast(n > 0 ? 'Gel curado: duro e brilhante ✓' : 'Nada para curar (só o gel precisa de UV)');
+    if (n > 0) sfx.chime();
+  }, UV_MS);
+});
+
+// Loop --------------------------------------------------------------------
+
+const clock = new THREE.Clock();
+function frame(): void {
+  const dt = Math.min(0.05, clock.getDelta());
+  hand.update(dt, state.blowing ? BLOW_BOOST : 1);
+
+  // Câmera desliza até o dedo escolhido (ou a mão inteira).
+  const g = cameraGoal();
+  const k = Math.min(1, dt * 6);
+  camPos.lerp(g.pos, k);
+  camLook.lerp(g.look, k);
+  camera.position.copy(camPos);
+  camera.lookAt(camLook);
+
+  uvLight.intensity = state.curing ? 18 + Math.sin(clock.elapsedTime * 12) * 4 : 0;
+  uvLight.position.copy(camLook).add(new THREE.Vector3(0, 0.6, 1.2));
+
+  updateTimer();
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+
+startRound();
+refreshChips();
+requestAnimationFrame(frame);

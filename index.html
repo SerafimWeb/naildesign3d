@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="theme-color" content="#140811" />
+    <meta name="description" content="NAILPAINT: simulador de nail design 3D para celular" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💅</text></svg>" />
+    <title>NAILPAINT</title>
+  </head>
+  <body>
+    <div id="app">
+      <header class="hud">
+        <div class="brand">NAILPAINT</div>
+        <div class="modes">
+          <button id="modeChallenge" class="chip on">Desafio</button>
+          <button id="modeFree" class="chip">Livre</button>
+        </div>
+        <div class="right">
+          <span id="timer" class="timer">--:--</span>
+          <span id="coins" class="coins">0 moedas</span>
+        </div>
+      </header>
+
+      <section id="briefBox" class="brief">
+        <canvas id="targetPreview" width="72" height="120"></canvas>
+        <div class="brief-text">
+          <div class="label" id="briefLabel">A cliente pediu</div>
+          <h2 id="targetName">—</h2>
+          <p id="targetDesc"></p>
+        </div>
+        <button id="newClient" class="ghost">Nova</button>
+      </section>
+
+      <main id="stage">
+        <canvas id="overlay"></canvas>
+        <div id="uvGlow" class="uv-glow hidden"><span>Cabine UV…</span></div>
+      </main>
+
+      <nav id="fingerBar" class="fingerbar"></nav>
+
+      <div id="rowGrit" class="row hidden">
+        <button class="pill" data-grit="80">Lixa 80 (grossa)</button>
+        <button class="pill" data-grit="180">Lixa 180</button>
+        <button class="pill" data-grit="240">Lixa 240 (fina)</button>
+      </div>
+
+      <div id="rowColor" class="row hidden">
+        <div id="palette" class="palette"></div>
+        <button class="pill" data-finish="cremoso">Cremoso</button>
+        <button class="pill" data-finish="glitter">Glitter</button>
+        <button class="pill" data-finish="fosco">Fosco</button>
+        <button class="pill" data-finish="gel">Gel (UV)</button>
+      </div>
+
+      <nav class="tools">
+        <button class="tool" data-tool="clean"><span>🧴</span>Algodão</button>
+        <button class="tool" data-tool="swab"><span>🧷</span>Cotonete</button>
+        <button class="tool" data-tool="push"><span>🥄</span>Cutícula</button>
+        <button class="tool" data-tool="cutter"><span>✂️</span>Cortar</button>
+        <button class="tool" data-tool="file"><span>📏</span>Lixa</button>
+        <button class="tool" data-tool="buff"><span>✨</span>Buffer</button>
+        <button class="tool" data-tool="polish"><span>💅</span>Esmalte</button>
+        <button class="tool" data-tool="detail"><span>🖌️</span>Detalhe</button>
+        <button class="tool" data-tool="spread"><span>👆</span>Espalhar</button>
+        <button class="tool" id="blow"><span>💨</span>Assoprar</button>
+      </nav>
+
+      <footer class="actions">
+        <button id="uv" class="ghost">🟣 UV</button>
+        <button id="topcoat" class="ghost">Top coat</button>
+        <button id="guide" class="ghost">Guia</button>
+        <button id="undo" class="ghost">Desfazer</button>
+        <button id="btnFinish" class="primary">Finalizar</button>
+      </footer>
+    </div>
+
+    <div id="resultModal" class="modal hidden">
+      <div class="card">
+        <div class="label">Resultado</div>
+        <h2 id="resultTitle"></h2>
+        <div id="resultScore" class="big"></div>
+        <div id="resultStars" class="stars"></div>
+        <ul id="resultBreakdown" class="breakdown"></ul>
+        <p id="resultCoins" class="gold"></p>
+        <button id="resultNext" class="primary">Próxima cliente</button>
+      </div>
+    </div>
+
+    <div id="toast" class="toast"></div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

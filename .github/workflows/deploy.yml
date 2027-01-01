@@ -1,0 +1,108 @@
+name: Build & Deploy → selvamkt.com.br/nail3d/
+
+# Push na main: build (base /nail3d/) e rsync por SSH para a Hostinger, na mesma conta e no mesmo domínio do Pauta.
+# Um push só de docs não publica.
+#
+# Secrets (Settings → Secrets and variables → Actions): DEPLOY_SSH_KEY, DEPLOY_HOST e DEPLOY_USER — os mesmos valores do repo do Pauta.
+# Sem eles o build roda e é conferido, mas o envio PULA com um aviso amarelo (o site continua na versão anterior).
+# Plano B, da máquina do dono: `npm run deploy` (tools/deploy.sh).
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-nail3d
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  site:
+    name: Build + rsync → /nail3d/
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type-check + Build (base /nail3d/)
+        run: npm run build:selva
+
+      - name: Conferir o build
+        run: |
+          test -f dist/.htaccess || { echo "::error::dist/.htaccess ausente"; exit 1; }
+          grep -q 'src="/nail3d/assets/' dist/index.html || { echo "::error::build sem a base /nail3d/"; exit 1; }
+
+      - name: Conferir os segredos do deploy
+        id: chk
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          if [ -z "$DEPLOY_SSH_KEY" ] || [ -z "$DEPLOY_HOST" ] || [ -z "$DEPLOY_USER" ]; then
+            echo "::warning title=Deploy DESLIGADO::Faltam DEPLOY_SSH_KEY, DEPLOY_HOST e/ou DEPLOY_USER nos Secrets. O build passou, mas nada foi enviado. Plano B: npm run deploy."
+            echo "ativo=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ativo=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # O destino é montado aqui e conferido: o rsync --delete apaga o que não está no dist/, então só pode mirar /nail3d/.
+      # Chave fora do workspace ($RUNNER_TEMP some no fim do job). tr -d '\r' tira o CRLF do Windows, que corrompe a chave.
+      - name: Deploy via rsync → /nail3d/
+        if: steps.chk.outputs.ativo == 'true'
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+        run: |
+          DEPLOY_PATH="/home/$DEPLOY_USER/domains/selvamkt.com.br/public_html/nail3d/"
+          case "$DEPLOY_PATH" in
+            /home/u*/domains/selvamkt.com.br/public_html/nail3d/) ;;
+            *) echo "::error::destino inesperado. Parou antes do rsync --delete."; exit 1 ;;
+          esac
+          printf '%s\n' "$DEPLOY_SSH_KEY" | tr -d '\r' > "$RUNNER_TEMP/deploy_key"
+          chmod 600 "$RUNNER_TEMP/deploy_key"
+          SSH="ssh -p 65002 -i $RUNNER_TEMP/deploy_key -o StrictHostKeyChecking=no -o ConnectTimeout=30 -o ServerAliveInterval=15"
+          # A Hostinger às vezes recusa o SSH depois de deploys seguidos (fail2ban): tenta de novo com espera.
+          ok=
+          for attempt in 1 2 3 4 5; do
+            if rsync -az --delete --chmod=D755,F644 -e "$SSH" dist/ "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH"; then
+              ok=1; break
+            fi
+            echo "rsync tentativa $attempt falhou — nova tentativa em $((attempt*30))s"
+            sleep $((attempt*30))
+          done
+          rm -f "$RUNNER_TEMP/deploy_key"
+          [ -n "$ok" ] || { echo "::error::rsync falhou após 5 tentativas"; exit 1; }
+
+      # A raiz do selvamkt.com.br devolve a landing com 200 para qualquer caminho: o que prova é o título do jogo.
+      - name: Verify
+        if: steps.chk.outputs.ativo == 'true'
+        run: |
+          sleep 5
+          UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36'
+          URL=https://www.selvamkt.com.br/nail3d/
+          body=$(curl -s -A "$UA" "$URL")
+          if echo "$body" | grep -q '<title>NAILPAINT'; then
+            echo "OK — no ar em $URL"
+          elif echo "$body" | grep -qi "just a moment\|cf-mitigated\|cloudflare"; then
+            echo "Cloudflare desafiou o IP deste runner — conferir no navegador."
+          else
+            echo "::error::$URL não devolveu o jogo. Provável: arquivos fora de /nail3d/."
+            exit 1
+          fi
