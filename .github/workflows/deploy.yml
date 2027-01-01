@@ -1,42 +1,48 @@
 name: Build & Deploy → selvamkt.com.br/nail3d/
 
-# Push na main: build (base /nail3d/) e rsync por SSH para a Hostinger, na mesma conta e no mesmo domínio do Pauta.
-# Um push só de docs não publica.
+# build  (PR e main): type-check, build com base /nail3d/, confere o pacote e ABRE o jogo num Chrome (vite preview) antes de publicar.
+# deploy (só main): publica com o mesmo script do plano B (tools/deploy.sh): troca atômica, backup da versão anterior,
+#                   teste no navegador contra o site NO AR e rollback automático se reprovar.
+# Push só de docs não roda nada. PR nunca publica.
 #
-# Secrets (Settings → Secrets and variables → Actions): DEPLOY_SSH_KEY, DEPLOY_HOST e DEPLOY_USER — os mesmos valores do repo do Pauta.
-# Sem eles o build roda e é conferido, mas o envio PULA com um aviso amarelo (o site continua na versão anterior).
-# Plano B, da máquina do dono: `npm run deploy` (tools/deploy.sh).
+# Secrets: DEPLOY_SSH_KEY, DEPLOY_HOST, DEPLOY_USER. Sem eles o build roda e o deploy pula com aviso.
+# Plano B, da máquina do dono: npm run deploy.
 on:
   push:
     branches: [main]
     paths-ignore:
       - '**.md'
       - 'docs/**'
+  pull_request:
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
   workflow_dispatch:
 
 concurrency:
-  group: deploy-nail3d
-  cancel-in-progress: false
+  group: nail3d-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
-  site:
-    name: Build + rsync → /nail3d/
+  build:
+    name: Build + teste no navegador
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       # O repositório é SHA-256 e o actions/checkout cria um clone SHA-1 ("couldn't find remote ref"). Checkout à mão,
-      # preso ao commit exato do push. O token vai por cabeçalho (não fica na URL nem no .git/config).
+      # preso ao commit exato. O token vai por cabeçalho (não fica na URL nem no .git/config).
       - name: Checkout (SHA-256)
         env:
           TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           git init -q --object-format=sha256 .
           git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
           AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
-          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth 1 origin "$GITHUB_SHA"
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth 1 origin "$SHA"
           git checkout -q FETCH_HEAD
           git log --oneline -1
 
@@ -47,16 +53,51 @@ jobs:
           cache: 'npm'
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --no-audit --no-fund
 
       - name: Type-check + Build (base /nail3d/)
         run: npm run build:selva
 
-      - name: Conferir o build
+      - name: Conferir o pacote
         run: |
           test -f dist/.htaccess || { echo "::error::dist/.htaccess ausente"; exit 1; }
           grep -q 'src="/nail3d/assets/' dist/index.html || { echo "::error::build sem a base /nail3d/"; exit 1; }
+          du -sh dist
+          gz=$(cat dist/assets/*.js | gzip -9 | wc -c)
+          echo "JavaScript comprimido: $((gz / 1024)) KB"
+          [ "$gz" -lt 512000 ] || { echo "::error::JavaScript passou de 500 KB comprimido"; exit 1; }
 
+      # Serve o build na mesma subpasta do site e abre num Chrome: erro de JavaScript ou tela sem 3D reprova ANTES de publicar.
+      - name: Teste no navegador (build local)
+        run: |
+          npx vite preview --base /nail3d/ --port 4173 --strictPort > preview.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://localhost:4173/nail3d/ > /dev/null && break; sleep 1; done
+          node tools/smoke.mjs http://localhost:4173/nail3d/ smoke-local.png
+
+      - name: Guardar o pacote
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist
+          include-hidden-files: true
+          retention-days: 7
+
+      - name: Guardar o print do teste
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-local
+          path: smoke-local.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+  deploy:
+    name: Publicar + teste no site
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
       - name: Conferir os segredos do deploy
         id: chk
         env:
@@ -65,54 +106,56 @@ jobs:
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
         run: |
           if [ -z "$DEPLOY_SSH_KEY" ] || [ -z "$DEPLOY_HOST" ] || [ -z "$DEPLOY_USER" ]; then
-            echo "::warning title=Deploy DESLIGADO::Faltam DEPLOY_SSH_KEY, DEPLOY_HOST e/ou DEPLOY_USER nos Secrets. O build passou, mas nada foi enviado. Plano B: npm run deploy."
+            echo "::warning title=Deploy DESLIGADO::Faltam DEPLOY_SSH_KEY, DEPLOY_HOST e/ou DEPLOY_USER nos Secrets. O build passou, mas nada foi publicado. Plano B: npm run deploy."
             echo "ativo=false" >> "$GITHUB_OUTPUT"
           else
             echo "ativo=true" >> "$GITHUB_OUTPUT"
           fi
 
-      # O destino é montado aqui e conferido: o rsync --delete apaga o que não está no dist/, então só pode mirar /nail3d/.
+      - name: Checkout (SHA-256)
+        if: steps.chk.outputs.ativo == 'true'
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth 1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+
+      - name: Setup Node.js
+        if: steps.chk.outputs.ativo == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      # Só o playwright-core, para o teste no site (o build já veio pronto do job anterior).
+      - name: Install dependencies
+        if: steps.chk.outputs.ativo == 'true'
+        run: npm ci --no-audit --no-fund
+
+      - name: Baixar o pacote testado
+        if: steps.chk.outputs.ativo == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+
       # Chave fora do workspace ($RUNNER_TEMP some no fim do job). tr -d '\r' tira o CRLF do Windows, que corrompe a chave.
-      - name: Deploy via rsync → /nail3d/
+      - name: Publicar (troca atômica, teste no site, rollback se reprovar)
         if: steps.chk.outputs.ativo == 'true'
         env:
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
-          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          SSH_HOST: ${{ secrets.DEPLOY_HOST }}
+          SSH_USER: ${{ secrets.DEPLOY_USER }}
+          SSH_PORT: '65002'
+          SKIP_BUILD: '1'
         run: |
-          DEPLOY_PATH="/home/$DEPLOY_USER/domains/selvamkt.com.br/public_html/nail3d/"
-          case "$DEPLOY_PATH" in
-            /home/u*/domains/selvamkt.com.br/public_html/nail3d/) ;;
-            *) echo "::error::destino inesperado. Parou antes do rsync --delete."; exit 1 ;;
-          esac
           printf '%s\n' "$DEPLOY_SSH_KEY" | tr -d '\r' > "$RUNNER_TEMP/deploy_key"
           chmod 600 "$RUNNER_TEMP/deploy_key"
-          SSH="ssh -p 65002 -i $RUNNER_TEMP/deploy_key -o StrictHostKeyChecking=no -o ConnectTimeout=30 -o ServerAliveInterval=15"
-          # A Hostinger às vezes recusa o SSH depois de deploys seguidos (fail2ban): tenta de novo com espera.
-          ok=
-          for attempt in 1 2 3 4 5; do
-            if rsync -az --delete --chmod=D755,F644 -e "$SSH" dist/ "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH"; then
-              ok=1; break
-            fi
-            echo "rsync tentativa $attempt falhou — nova tentativa em $((attempt*30))s"
-            sleep $((attempt*30))
-          done
+          export SSH_KEY="$RUNNER_TEMP/deploy_key"
+          code=0
+          bash tools/deploy.sh || code=$?
           rm -f "$RUNNER_TEMP/deploy_key"
-          [ -n "$ok" ] || { echo "::error::rsync falhou após 5 tentativas"; exit 1; }
-
-      # A raiz do selvamkt.com.br devolve a landing com 200 para qualquer caminho: o que prova é o título do jogo.
-      - name: Verify
-        if: steps.chk.outputs.ativo == 'true'
-        run: |
-          sleep 5
-          UA='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36'
-          URL=https://www.selvamkt.com.br/nail3d/
-          body=$(curl -s -A "$UA" "$URL")
-          if echo "$body" | grep -q '<title>NAILPAINT'; then
-            echo "OK — no ar em $URL"
-          elif echo "$body" | grep -qi "just a moment\|cf-mitigated\|cloudflare"; then
-            echo "Cloudflare desafiou o IP deste runner — conferir no navegador."
-          else
-            echo "::error::$URL não devolveu o jogo. Provável: arquivos fora de /nail3d/."
-            exit 1
-          fi
+          exit "$code"

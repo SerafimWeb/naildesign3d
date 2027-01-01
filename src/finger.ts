@@ -29,7 +29,6 @@ import {
 } from './anatomy';
 
 const SIM_SCALE = SIM_W / TEX_W; // 0.5
-const EXT_H = 1.3; // comprimento da falange de baixo (mundo)
 const ROUGH_NAIL = 70; // unha natural tem um leve brilho
 // Grade de cutícula/dano (1 célula = 8 px da textura)
 const G = 8;
@@ -82,22 +81,12 @@ export class FingerShared {
   readonly fingerMaskTex: THREE.CanvasTexture;
   readonly skinMat: THREE.MeshPhysicalMaterial;
   // Falange de baixo (continuação do dedo até a palma): só pele, sem pintura.
-  readonly extGeo: THREE.PlaneGeometry;
-  readonly extMat: THREE.MeshPhysicalMaterial;
 
   constructor() {
     this.paintSkin();
     this.paintNailBase();
     this.paintFolds();
     this.fingerMaskTex = canvasTex(this.fingerMask, false);
-    this.extGeo = new THREE.PlaneGeometry(WORLD_W, EXT_H, 60, 40);
-    const ep = this.extGeo.attributes.position as THREE.BufferAttribute;
-    for (let i = 0; i < ep.count; i++) {
-      const d = Math.min(1, Math.abs(ep.getX(i)) / FW);
-      ep.setZ(i, 0.22 * Math.sqrt(1 - d * d));
-    }
-    this.extGeo.computeVertexNormals();
-    this.extMat = this.makeExtMaterial();
     // Pele: cor, poros (bump), brilho suave de pele (sheen).
     this.skinMat = new THREE.MeshPhysicalMaterial({
       map: canvasTex(this.skinBase, true),
@@ -109,49 +98,6 @@ export class FingerShared {
       sheenColor: new THREE.Color('#ffb4a0'),
       alphaMap: this.fingerMaskTex,
       alphaTest: 0.5,
-    });
-  }
-
-  private makeExtMaterial(): THREE.MeshPhysicalMaterial {
-    const W = 128;
-    const H = 192;
-    const cv = makeCanvas(W, H);
-    const c = ctx2d(cv);
-    const g = c.createLinearGradient(0, 0, 0, H);
-    g.addColorStop(0, '#d49a82'); // emenda com a base do dedo
-    g.addColorStop(1, '#cf947c');
-    c.fillStyle = g;
-    c.fillRect(0, 0, W, H);
-    for (let i = 0; i < 700; i++) {
-      c.fillStyle = `rgba(140,80,62,${0.04 + Math.random() * 0.06})`;
-      c.fillRect(Math.random() * W, Math.random() * H, 1, 1);
-    }
-    // Dobras da articulação do meio do dedo
-    c.strokeStyle = 'rgba(150,86,68,0.25)';
-    c.lineWidth = 1.2;
-    for (let i = 0; i < 6; i++) {
-      const y = H * 0.55 + i * 4 + Math.random() * 2;
-      c.beginPath();
-      c.moveTo(W * 0.18, y);
-      c.quadraticCurveTo(W * 0.5, y - 5, W * 0.82, y);
-      c.stroke();
-    }
-    const mask = makeCanvas(W, H);
-    const m = ctx2d(mask);
-    m.fillStyle = '#000';
-    m.fillRect(0, 0, W, H);
-    m.fillStyle = '#fff';
-    const half = (FW / WORLD_W) * W;
-    m.fillRect(W / 2 - half, 0, half * 2, H);
-    const tex = canvasTex(cv, true);
-    return new THREE.MeshPhysicalMaterial({
-      map: tex,
-      alphaMap: canvasTex(mask, false),
-      alphaTest: 0.5,
-      roughness: 0.62,
-      sheen: 0.5,
-      sheenRoughness: 0.45,
-      sheenColor: new THREE.Color('#ffb4a0'),
     });
   }
 
@@ -398,9 +344,7 @@ export class Finger {
     const paintNail = new THREE.Mesh(shared.nailGeo, this.paintNailMat);
     paintSkin.renderOrder = 1;
     paintNail.renderOrder = 2;
-    const ext = new THREE.Mesh(shared.extGeo, shared.extMat);
-    ext.position.y = -WORLD_H / 2 - EXT_H / 2 + 0.01;
-    this.group.add(this.skinMesh, this.nailMesh, paintSkin, paintNail, ext);
+    this.group.add(this.skinMesh, this.nailMesh, paintSkin, paintNail);
     this.reset();
   }
 
@@ -640,22 +584,52 @@ export class Finger {
   }
 
   /**
-   * Cortador: corta tudo o que está além da linha (lado da ponta), com borda irregular.
-   * Cortar rente demais (no leito da unha) machuca.
+   * Área que o cortador tira: só o trecho traçado (de A até B), empurrado para o lado de fora da unha.
+   * Nada além das pontas da linha: um corte de canto tira só o canto.
+   * reach: até onde a área vai (px da textura); a prévia usa um valor curto, o corte usa longo.
    */
-  cutLine(ax: number, ay: number, bx: number, by: number): boolean {
+  static cutRegion(ax: number, ay: number, bx: number, by: number, reach: number): [number, number][] | null {
     const dx = bx - ax;
     const dy = by - ay;
     const len = Math.hypot(dx, dy);
-    if (len < 25) return false;
+    if (len < 6) return null;
     const ux = dx / len;
     const uy = dy / len;
     let nx = -uy;
     let ny = ux;
-    if (ny > 0) {
+    // Lado de fora = o lado oposto ao centro do leito da unha.
+    const [cx, cy] = toPx(0, (BASE_Y + FREE_START) / 2);
+    if (nx * (cx - ax) + ny * (cy - ay) > 0) {
       nx = -nx;
       ny = -ny;
     }
+    const e = 1.5; // folga mínima nas pontas
+    const a: [number, number] = [ax - ux * e, ay - uy * e];
+    const b: [number, number] = [bx + ux * e, by + uy * e];
+    return [a, b, [b[0] + nx * reach, b[1] + ny * reach], [a[0] + nx * reach, a[1] + ny * reach]];
+  }
+
+  /** Ponto da textura (px) na cena 3D, na altura da unha (para desenhar prévias na tela). */
+  texToWorld(px: number, py: number): THREE.Vector3 {
+    const [x, y] = toWorld(px, py);
+    this.group.updateMatrixWorld(true);
+    return this.group.localToWorld(new THREE.Vector3(x, y, Math.max(nailZ(x, y), fingerZ(x, y))));
+  }
+
+  /**
+   * Cortador: tira o trecho da unha além da linha traçada, com borda levemente irregular.
+   * Cortar rente demais (no leito da unha) machuca.
+   */
+  cutLine(ax: number, ay: number, bx: number, by: number): boolean {
+    const region = Finger.cutRegion(ax, ay, bx, by, 900);
+    if (!region) return false;
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len = Math.hypot(dx, dy);
+    const ux = dx / len;
+    const uy = dy / len;
+    const nx = (region[3][0] - region[0][0]) / 900;
+    const ny = (region[3][1] - region[0][1]) / 900;
     // Machucou? A linha passou pelo leito da unha (abaixo da borda livre).
     for (let t = 0; t <= 1; t += 0.05) {
       const px = ax + dx * t;
@@ -673,21 +647,19 @@ export class Finger {
     m.rect(0, 0, TEX_W, minPy);
     m.clip();
     m.beginPath();
-    const ext = 600;
-    const n = 80;
-    const sx = ax - ux * ext;
-    const sy = ay - uy * ext;
-    const total = len + 2 * ext;
+    const [a, b, bFar, aFar] = region;
+    const total = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const n = Math.max(4, Math.round(total / 3));
     for (let i = 0; i <= n; i++) {
       const s = (total * i) / n;
-      const j = (Math.random() - 0.5) * 3; // borda irregular do corte
-      const px = sx + ux * s + nx * j;
-      const py = sy + uy * s + ny * j;
+      const j = i === 0 || i === n ? 0 : (Math.random() - 0.5) * 2; // borda levemente irregular
+      const px = a[0] + ux * s + nx * j;
+      const py = a[1] + uy * s + ny * j;
       if (i === 0) m.moveTo(px, py);
       else m.lineTo(px, py);
     }
-    m.lineTo(sx + ux * total + nx * 2000, sy + uy * total + ny * 2000);
-    m.lineTo(sx + nx * 2000, sy + ny * 2000);
+    m.lineTo(bFar[0], bFar[1]);
+    m.lineTo(aFar[0], aFar[1]);
     m.closePath();
     m.fillStyle = '#000';
     m.fill();

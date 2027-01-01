@@ -31,50 +31,66 @@
           <h2 id="targetName">—</h2>
           <p id="targetDesc"></p>
         </div>
-        <button id="newClient" class="ghost">Nova</button>
+        <button id="newClient" class="ghost icon" aria-label="Nova cliente" title="Nova cliente">↻</button>
       </section>
 
       <main id="stage">
         <canvas id="overlay"></canvas>
+        <nav id="fingerBar" class="fingerbar"></nav>
+
+        <div class="rail" aria-label="Ações">
+          <button id="blow" class="round" title="Segure para assoprar"><span>💨</span>Soprar</button>
+          <button id="uv" class="round" title="Cabine UV (cura o gel)"><span>🟣</span>UV</button>
+          <button id="topcoat" class="round" title="Top coat nas 5 unhas"><span>✨</span>Top</button>
+          <button id="guide" class="round" title="Mostrar o formato pedido"><span>📐</span>Guia</button>
+          <button id="undo" class="round" title="Desfazer"><span>↶</span>Voltar</button>
+          <button id="btnFinish" class="round primary" title="Entregar para a cliente"><span>✓</span>Pronto</button>
+        </div>
+
+        <div id="zoomBox" class="zoom" aria-label="Zoom">
+          <button id="zoomIn" class="round small" title="Aproximar">＋</button>
+          <button id="zoomOut" class="round small" title="Afastar">－</button>
+          <button id="zoomReset" class="round small" title="Tamanho normal">⤢</button>
+        </div>
+
         <div id="uvGlow" class="uv-glow hidden"><span>Cabine UV…</span></div>
       </main>
 
-      <nav id="fingerBar" class="fingerbar"></nav>
+      <section class="dock">
+        <nav id="steps" class="steps">
+          <button data-step="prep">1 · Preparo</button>
+          <button data-step="shape">2 · Formato</button>
+          <button data-step="paint">3 · Pintura</button>
+        </nav>
 
-      <div id="rowGrit" class="row hidden">
-        <button class="pill" data-grit="80">Lixa 80 (grossa)</button>
-        <button class="pill" data-grit="180">Lixa 180</button>
-        <button class="pill" data-grit="240">Lixa 240 (fina)</button>
-      </div>
+        <nav class="tools">
+          <button class="tool" data-step="prep" data-tool="clean"><span>🧴</span>Algodão</button>
+          <button class="tool" data-step="prep" data-tool="swab"><span>🧷</span>Cotonete</button>
+          <button class="tool" data-step="prep" data-tool="push"><span>🥄</span>Cutícula</button>
+          <button class="tool" data-step="shape" data-tool="cutter"><span>✂️</span>Cortar</button>
+          <button class="tool" data-step="shape" data-tool="file"><span>📏</span>Lixa</button>
+          <button class="tool" data-step="shape" data-tool="buff"><span>✨</span>Buffer</button>
+          <button class="tool" data-step="paint" data-tool="polish"><span>💅</span>Esmalte</button>
+          <button class="tool" data-step="paint" data-tool="detail"><span>🖌️</span>Detalhe</button>
+          <button class="tool" data-step="paint" data-tool="spread"><span>👆</span>Espalhar</button>
+        </nav>
 
-      <div id="rowColor" class="row hidden">
-        <div id="palette" class="palette"></div>
-        <button class="pill" data-finish="cremoso">Cremoso</button>
-        <button class="pill" data-finish="glitter">Glitter</button>
-        <button class="pill" data-finish="fosco">Fosco</button>
-        <button class="pill" data-finish="gel">Gel (UV)</button>
-      </div>
+        <div id="rowGrit" class="row hidden">
+          <button class="pill" data-grit="80">80 · grossa</button>
+          <button class="pill" data-grit="180">180 · média</button>
+          <button class="pill" data-grit="240">240 · fina</button>
+        </div>
 
-      <nav class="tools">
-        <button class="tool" data-tool="clean"><span>🧴</span>Algodão</button>
-        <button class="tool" data-tool="swab"><span>🧷</span>Cotonete</button>
-        <button class="tool" data-tool="push"><span>🥄</span>Cutícula</button>
-        <button class="tool" data-tool="cutter"><span>✂️</span>Cortar</button>
-        <button class="tool" data-tool="file"><span>📏</span>Lixa</button>
-        <button class="tool" data-tool="buff"><span>✨</span>Buffer</button>
-        <button class="tool" data-tool="polish"><span>💅</span>Esmalte</button>
-        <button class="tool" data-tool="detail"><span>🖌️</span>Detalhe</button>
-        <button class="tool" data-tool="spread"><span>👆</span>Espalhar</button>
-        <button class="tool" id="blow"><span>💨</span>Assoprar</button>
-      </nav>
+        <div id="rowColor" class="row hidden">
+          <div id="palette" class="palette"></div>
+          <button class="pill" data-finish="cremoso">Cremoso</button>
+          <button class="pill" data-finish="glitter">Glitter</button>
+          <button class="pill" data-finish="fosco">Fosco</button>
+          <button class="pill" data-finish="gel">Gel (UV)</button>
+        </div>
 
-      <footer class="actions">
-        <button id="uv" class="ghost">🟣 UV</button>
-        <button id="topcoat" class="ghost">Top coat</button>
-        <button id="guide" class="ghost">Guia</button>
-        <button id="undo" class="ghost">Desfazer</button>
-        <button id="btnFinish" class="primary">Finalizar</button>
-      </footer>
+        <p id="toolHint" class="hint"></p>
+      </section>
     </div>
 
     <div id="resultModal" class="modal hidden">

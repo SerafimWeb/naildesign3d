@@ -1,7 +1,8 @@
 import './style.css';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import type { Layer, Snap } from './finger';
+import { Finger, type Layer, type Snap } from './finger';
+import { WORLD_W, TEX_W } from './anatomy';
 import { Hand, FINGER_NAMES } from './hand';
 import type { Finish } from './paint';
 import { makeOrder, orderTitle, designBox, type Order } from './targets';
@@ -10,6 +11,18 @@ import * as sfx from './audio';
 
 type Tool = 'clean' | 'swab' | 'push' | 'cutter' | 'file' | 'buff' | 'polish' | 'detail' | 'spread';
 type Mode = 'desafio' | 'livre';
+type Step = 'prep' | 'shape' | 'paint';
+
+// Etapas na ordem do salão: preparar, dar formato, pintar.
+const STEP_TOOLS: Record<Step, Tool[]> = {
+  prep: ['clean', 'swab', 'push'],
+  shape: ['cutter', 'file', 'buff'],
+  paint: ['polish', 'detail', 'spread'],
+};
+const stepOf = (t: Tool): Step => ((Object.keys(STEP_TOOLS) as Step[]).find((k) => STEP_TOOLS[k].includes(t)) ?? 'prep');
+// No celular o dedo cobre o ponto tocado: a ferramenta age um pouco acima dele (o anel mostra onde).
+const TOUCH_OFFSET = 56;
+const ZOOM_MAX = 4;
 
 const CHALLENGE_SECONDS = 600; // 10 minutos para as 5 unhas
 const HISTORY_LIMIT = 8;
@@ -104,7 +117,11 @@ const state = {
   curing: false,
   blowing: false,
   coins: loadCoins(),
+  lastTool: { prep: 'clean', shape: 'cutter', paint: 'polish' } as Record<Step, Tool>,
 };
+
+// Zoom e deslocamento da câmera no dedo (pinça com dois dedos, roda do mouse ou botões).
+const view = { zoom: 1, panX: 0, panY: 0 };
 
 const history: Snap[] = [];
 
@@ -176,12 +193,14 @@ function cameraGoal(): { pos: THREE.Vector3; look: THREE.Vector3 } {
   rig.updateMatrixWorld(true);
   const a = camera.aspect;
   if (state.active < 0) {
-    const look = rig.localToWorld(new THREE.Vector3(0.3, -1.3, 0));
-    const dist = Math.max(5.0 / 0.536, 5.4 / (0.536 * a));
+    // Mão um pouco à esquerda: a coluna de botões fica à direita.
+    const look = rig.localToWorld(new THREE.Vector3(0.75, -1.3, 0));
+    const dist = Math.max(5.0 / 0.536, 6.2 / (0.536 * a));
     return { pos: look.clone().add(new THREE.Vector3(0, 0, dist)), look };
   }
-  const look = hand.nailCenter(state.active);
-  const dist = Math.max(3.2, 1.1 / (0.536 * a)) * hand.fingerScale(state.active);
+  const look = hand.nailCenter(state.active).add(new THREE.Vector3(view.panX, view.panY, 0));
+  // A unha grande na tela: ~60% da largura (o resto é contexto do dedo).
+  const dist = (Math.max(2.6, 0.95 / (0.536 * a)) * hand.fingerScale(state.active)) / view.zoom;
   return { pos: look.clone().add(new THREE.Vector3(0, 0, dist)), look };
 }
 
@@ -190,13 +209,15 @@ const overlay = el<HTMLCanvasElement>('overlay');
 function resize(): void {
   const w = stage.clientWidth || 320;
   const h = stage.clientHeight || 480;
-  renderer.setSize(w, h);
+  renderer.setSize(w, h, false); // o CSS cuida do tamanho na tela; aqui só a resolução
   overlay.width = w;
   overlay.height = h;
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
 }
 window.addEventListener('resize', resize);
+// O palco muda de altura quando os painéis de baixo aparecem/somem (lixa, paleta): acompanha sempre.
+new ResizeObserver(() => resize()).observe(stage);
 resize();
 {
   const g = cameraGoal();
@@ -233,13 +254,19 @@ const fingerBar = el('fingerBar');
   fingerBar.appendChild(b);
 });
 
-document.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((b) => {
-  b.addEventListener('click', () => {
-    state.tool = b.dataset.tool as Tool;
-    refreshChips();
-    toast(HINT[state.tool]);
-    sfx.tick();
-  });
+function selectTool(t: Tool): void {
+  state.tool = t;
+  state.lastTool[stepOf(t)] = t;
+  cutStart = null;
+  cutEnd = null;
+  refreshChips();
+  sfx.tick();
+}
+document.querySelectorAll<HTMLButtonElement>('.tool[data-tool]').forEach((b) => {
+  b.addEventListener('click', () => selectTool(b.dataset.tool as Tool));
+});
+document.querySelectorAll<HTMLButtonElement>('#steps [data-step]').forEach((b) => {
+  b.addEventListener('click', () => selectTool(state.lastTool[b.dataset.step as Step]));
 });
 document.querySelectorAll<HTMLButtonElement>('[data-grit]').forEach((b) => {
   b.addEventListener('click', () => {
@@ -258,15 +285,22 @@ document.querySelectorAll<HTMLButtonElement>('[data-finish]').forEach((b) => {
 });
 
 function refreshChips(): void {
-  document.querySelectorAll<HTMLElement>('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === state.tool));
+  const step = stepOf(state.tool);
+  document.querySelectorAll<HTMLElement>('.tool[data-tool]').forEach((b) => {
+    b.classList.toggle('on', b.dataset.tool === state.tool);
+    b.classList.toggle('hidden', b.dataset.step !== step);
+  });
+  document.querySelectorAll<HTMLElement>('#steps [data-step]').forEach((b) => b.classList.toggle('on', b.dataset.step === step));
   document.querySelectorAll<HTMLElement>('[data-grit]').forEach((b) => b.classList.toggle('on', Number(b.dataset.grit) === state.grit));
   document.querySelectorAll<HTMLElement>('[data-finish]').forEach((b) => b.classList.toggle('on', b.dataset.finish === state.finish));
   paletteEl.querySelectorAll<HTMLElement>('.swatch').forEach((s) => s.classList.toggle('on', s.dataset.hex === state.color));
   fingerBar.querySelectorAll<HTMLElement>('button').forEach((b) => b.classList.toggle('on', Number(b.dataset.finger) === state.active));
   el('rowGrit').classList.toggle('hidden', state.tool !== 'file');
   el('rowColor').classList.toggle('hidden', state.tool !== 'polish' && state.tool !== 'detail');
-  el('topcoat').textContent = hand.fingers[0].topcoat ? 'Top coat ✓' : 'Top coat';
-  el('guide').textContent = state.guide ? 'Guia ✓' : 'Guia';
+  el('topcoat').classList.toggle('on', hand.fingers[0].topcoat);
+  el('guide').classList.toggle('on', state.guide);
+  el('zoomBox').classList.toggle('hidden', state.active < 0);
+  el('toolHint').textContent = state.active < 0 ? 'Toque em um dedo para começar' : HINT[state.tool];
   el('guide').classList.toggle('hidden', state.mode !== 'desafio');
   el('btnFinish').classList.toggle('hidden', state.mode !== 'desafio');
   el('timer').classList.toggle('hidden', state.mode !== 'desafio');
@@ -310,6 +344,9 @@ function applyGuide(): void {
 
 function focus(i: number): void {
   state.active = i;
+  view.zoom = 1;
+  view.panX = 0;
+  view.panY = 0;
   refreshChips();
   if (i >= 0) toast(`${FINGER_NAMES[i]}: ${HINT[state.tool]}`);
 }
@@ -408,6 +445,7 @@ let painting = false;
 let lastPx: { x: number; y: number } | null = null;
 let cutStart: { x: number; y: number; sx: number; sy: number } | null = null;
 let cutEnd: { x: number; y: number; sx: number; sy: number } | null = null;
+let cursor: { sx: number; sy: number } | null = null; // anel da ferramenta na tela
 
 function activeFinger() {
   return state.active >= 0 ? hand.fingers[state.active] : null;
@@ -417,10 +455,10 @@ function isBrush(t: Tool): boolean {
   return t === 'polish' || t === 'detail' || t === 'spread';
 }
 
-function setRay(e: PointerEvent): { sx: number; sy: number } {
+function setRay(e: PointerEvent, offset = false): { sx: number; sy: number } {
   const rect = dom.getBoundingClientRect();
   const sx = e.clientX - rect.left;
-  const sy = e.clientY - rect.top;
+  const sy = e.clientY - rect.top - (offset && e.pointerType === 'touch' ? TOUCH_OFFSET : 0);
   ndc.set((sx / rect.width) * 2 - 1, -(sy / rect.height) * 2 + 1);
   ray.setFromCamera(ndc, camera);
   return { sx, sy };
@@ -473,11 +511,11 @@ function applyStroke(x0: number, y0: number, x1: number, y1: number): void {
 function handleMove(e: PointerEvent): void {
   const f = activeFinger();
   if (!f) return;
-  const { sx, sy } = setRay(e);
+  const { sx, sy } = setRay(e, true);
+  cursor = { sx, sy };
   const p = f.pick(ray, state.tool === 'file' || state.tool === 'cutter');
   if (state.tool === 'cutter') {
     if (p) cutEnd = { ...p, sx, sy };
-    drawCutPreview();
     return;
   }
   if (!p) {
@@ -490,27 +528,97 @@ function handleMove(e: PointerEvent): void {
   lastPx = p;
 }
 
-function drawCutPreview(): void {
+/** Unidades do mundo por pixel da tela, na distância atual da câmera. */
+function worldPerPixel(): number {
+  const d = camera.position.distanceTo(camLook);
+  return (2 * d * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))) / Math.max(1, stage.clientHeight);
+}
+
+function toScreen(v: THREE.Vector3): [number, number] {
+  const p = v.clone().project(camera);
+  return [((p.x + 1) / 2) * overlay.width, ((1 - p.y) / 2) * overlay.height];
+}
+
+/** Desenha por cima da cena: o anel da ferramenta e a prévia do corte (o que vai sair fica vermelho). */
+function drawOverlay(): void {
   const c = overlay.getContext('2d');
   if (!c) return;
   c.clearRect(0, 0, overlay.width, overlay.height);
-  if (!cutStart || !cutEnd) return;
+  const f = activeFinger();
+  if (!f) return;
+  if (state.tool === 'cutter') {
+    if (!cutStart || !cutEnd) return;
+    const region = Finger.cutRegion(cutStart.x, cutStart.y, cutEnd.x, cutEnd.y, 240);
+    if (!region) return;
+    const pts = region.map(([x, y]) => toScreen(f.texToWorld(x, y)));
+    c.save();
+    c.fillStyle = 'rgba(255,60,100,0.28)';
+    c.beginPath();
+    pts.forEach(([x, y], i) => (i === 0 ? c.moveTo(x, y) : c.lineTo(x, y)));
+    c.closePath();
+    c.fill();
+    c.setLineDash([7, 5]);
+    c.lineWidth = 2;
+    c.strokeStyle = 'rgba(255,255,255,0.95)';
+    c.shadowColor = 'rgba(0,0,0,0.6)';
+    c.shadowBlur = 3;
+    c.beginPath();
+    c.moveTo(pts[0][0], pts[0][1]);
+    c.lineTo(pts[1][0], pts[1][1]);
+    c.stroke();
+    c.restore();
+    return;
+  }
+  if (!cursor) return;
+  const r = (RADIUS[state.tool] * (WORLD_W / TEX_W) * hand.fingerScale(state.active)) / worldPerPixel();
   c.save();
-  c.setLineDash([8, 6]);
-  c.lineWidth = 2;
-  c.strokeStyle = 'rgba(255,255,255,0.9)';
-  c.shadowColor = 'rgba(0,0,0,0.5)';
-  c.shadowBlur = 3;
+  c.lineWidth = 1.5;
+  c.strokeStyle = 'rgba(255,255,255,0.85)';
+  c.shadowColor = 'rgba(0,0,0,0.6)';
+  c.shadowBlur = 2;
   c.beginPath();
-  c.moveTo(cutStart.sx, cutStart.sy);
-  c.lineTo(cutEnd.sx, cutEnd.sy);
+  c.arc(cursor.sx, cursor.sy, Math.max(3, r), 0, Math.PI * 2);
   c.stroke();
   c.restore();
 }
 
 dom.style.touchAction = 'none';
 
+// Dedos na tela: um dedo usa a ferramenta; dois dedos dão zoom e arrastam (e desfazem o traço que tinha começado).
+const pointers = new Map<number, { x: number; y: number }>();
+let gesture: { d0: number; z0: number; mx: number; my: number; px: number; py: number } | null = null;
+let gestureLock = false; // depois de uma pinça, só volta a pintar quando todos os dedos saírem
+
+function pinchInfo(): { d: number; mx: number; my: number } {
+  const [a, b] = [...pointers.values()];
+  return { d: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+}
+
+function cancelStroke(): void {
+  if (!painting) return;
+  painting = false;
+  lastPx = null;
+  cutStart = null;
+  cutEnd = null;
+  sfx.stopScrub();
+  const s = history.pop();
+  if (s) hand.fingers[s.finger].restore(s);
+}
+
+function setZoom(z: number): void {
+  view.zoom = Math.min(ZOOM_MAX, Math.max(1, z));
+  const lim = 0.25 + 0.35 * (view.zoom - 1);
+  view.panX = Math.max(-lim, Math.min(lim, view.panX));
+  view.panY = Math.max(-lim, Math.min(lim, view.panY));
+}
+
 dom.addEventListener('pointerdown', (e) => {
+  // Um toque "primário" novo quer dizer que os anteriores acabaram (evita dedo fantasma na lista).
+  if (e.isPrimary) {
+    pointers.clear();
+    gesture = null;
+    gestureLock = false;
+  }
   if (state.curing) return;
   if (!state.roundActive) {
     toast('Rodada encerrada: toque em Próxima cliente');
@@ -522,15 +630,24 @@ dom.addEventListener('pointerdown', (e) => {
     if (i >= 0) focus(i);
     return;
   }
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  dom.setPointerCapture(e.pointerId);
+  if (pointers.size >= 2) {
+    cancelStroke();
+    const p = pinchInfo();
+    gesture = { d0: p.d, z0: view.zoom, mx: p.mx, my: p.my, px: view.panX, py: view.panY };
+    gestureLock = true;
+    return;
+  }
+  if (gestureLock) return;
   const f = activeFinger();
   if (!f) return;
-  dom.setPointerCapture(e.pointerId);
   painting = true;
   lastPx = null;
   history.push(f.snapshot(state.active, LAYERS[state.tool]));
   if (history.length > HISTORY_LIMIT) history.shift();
   if (state.tool === 'cutter') {
-    const { sx, sy } = setRay(e);
+    const { sx, sy } = setRay(e, true);
     const p = f.pick(ray, true);
     cutStart = p ? { ...p, sx, sy } : null;
     cutEnd = cutStart;
@@ -546,31 +663,72 @@ dom.addEventListener('pointerdown', (e) => {
 });
 
 dom.addEventListener('pointermove', (e) => {
-  if (!painting) return;
+  if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (gesture && pointers.size >= 2) {
+    const p = pinchInfo();
+    setZoom(gesture.z0 * (p.d / Math.max(1, gesture.d0)));
+    const wpp = worldPerPixel();
+    view.panX = gesture.px - (p.mx - gesture.mx) * wpp;
+    view.panY = gesture.py + (p.my - gesture.my) * wpp;
+    setZoom(view.zoom);
+    return;
+  }
+  if (!painting) {
+    // Mouse passando por cima: mostra onde a ferramenta vai agir.
+    if (e.pointerType === 'mouse' && state.active >= 0) cursor = setRay(e);
+    return;
+  }
   const events = e.getCoalescedEvents?.() ?? [e];
   for (const ev of events) handleMove(ev);
 });
 
+dom.addEventListener('pointerleave', (e) => {
+  if (e.pointerType === 'mouse' && !painting) cursor = null;
+});
+
+dom.addEventListener(
+  'wheel',
+  (e) => {
+    if (state.active < 0) return;
+    e.preventDefault();
+    setZoom(view.zoom * Math.exp(-e.deltaY * 0.0015));
+  },
+  { passive: false },
+);
+
 function endStroke(e: PointerEvent): void {
+  pointers.delete(e.pointerId);
+  if (pointers.size < 2) gesture = null;
+  if (pointers.size === 0) gestureLock = false;
+  if (dom.hasPointerCapture(e.pointerId)) dom.releasePointerCapture(e.pointerId);
   if (!painting) return;
   painting = false;
   lastPx = null;
+  if (e.pointerType !== 'mouse') cursor = null;
   const f = activeFinger();
   if (f && state.tool === 'cutter' && cutStart && cutEnd) {
     if (f.cutLine(cutStart.x, cutStart.y, cutEnd.x, cutEnd.y)) {
       sfx.snip();
       navigator.vibrate?.(15);
+    } else {
+      history.pop(); // não cortou nada: não ocupa o desfazer
     }
     cutStart = null;
     cutEnd = null;
-    drawCutPreview();
   }
   if (f && state.tool === 'file') f.updateAllowed();
   sfx.stopScrub();
-  if (dom.hasPointerCapture(e.pointerId)) dom.releasePointerCapture(e.pointerId);
 }
 dom.addEventListener('pointerup', endStroke);
 dom.addEventListener('pointercancel', endStroke);
+
+el('zoomIn').addEventListener('click', () => setZoom(view.zoom * 1.4));
+el('zoomOut').addEventListener('click', () => setZoom(view.zoom / 1.4));
+el('zoomReset').addEventListener('click', () => {
+  view.zoom = 1;
+  view.panX = 0;
+  view.panY = 0;
+});
 
 // Botões ------------------------------------------------------------------
 
@@ -658,6 +816,7 @@ function frame(): void {
 
   updateTimer();
   renderer.render(scene, camera);
+  drawOverlay();
   requestAnimationFrame(frame);
 }
 

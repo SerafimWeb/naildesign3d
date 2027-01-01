@@ -2,6 +2,17 @@
 
 Registro curto das decisões do projeto. Mais recente no topo.
 
+## 2027-01-01: Mão nova, corte preciso, zoom, interface e esteira com rollback
+
+- **Pedido do dono:** a mão parecia aleijada; o corte ia além da linha tracejada; quer zoom para trabalhar com capricho, ferramentas mais assertivas, interface e botões melhores; deploy e CI/CD mais inteligentes; plano para viciar, vender e avaliar o Roblox.
+- **Mão (`src/hand.ts`):** o corpo virou uma peça só (palma + parte de baixo dos dedos + polegar), feita de campos de distância. Dedo com palma se une com curva suave (membrana); dedo com dedo, não. A altura sai do mesmo campo com o perfil do tubo do dedo, então o dedo detalhado encaixa sem degrau. Nós, dobras das articulações e sombra nos vincos. Saíram a palma antiga e as "extensões" soltas de cada dedo.
+- **Corte:** corta só o trecho traçado, do lado de fora da unha (antes prolongava a linha pela unha inteira). Enquanto arrasta, a área que vai sair aparece em vermelho. Traços curtos valem (ajuste fino).
+- **Precisão:** no celular a ferramenta age 56 px acima do dedo (o dedo cobria o ponto), com um anel mostrando a área exata dela. Zoom de até 4x: pinça com dois dedos (também arrasta), roda do mouse e botões ＋/－/⤢. A pinça desfaz o traço que tinha começado.
+- **Interface:** pedido da cliente compacto; dedos flutuando no topo da cena; ações (soprar, UV, top coat, guia, voltar, pronto) numa coluna redonda à direita; ferramentas em 3 etapas na ordem do salão (Preparo, Formato, Pintura) com dica da ferramenta embaixo. A cena acompanha o tamanho real do palco.
+- **Esteira:** job de build (PR e main) com teste de fumaça no Chrome contra o `vite preview` e limite de 500 KB comprimido; job de deploy (só main) com o mesmo `tools/deploy.sh` do plano B: troca atômica, teste no navegador contra o site no ar e rollback automático. Desafio do Cloudflare ao IP do runner vira aviso, não rollback. Secrets cadastrados.
+- **Hook do SERAFIM13:** rodava os testes de segurança do SERAFIM13 em commits deste jogo. Corrigido lá (PR #91 do SERAFIM13, aguarda merge do dono).
+- **Plano:** `docs/ROADMAP.md` (viciar, viralizar, loja, Roblox). Recomendação: web como produto principal; Roblox como segundo produto depois de provar o loop.
+
 ## 2027-01-01: Online em selvamkt.com.br/nail3d
 
 - **Pedido do dono:** jogar online, em `selvamkt.com.br/nail3d`. Código no GitHub em `SerafimWeb/naildesign3d` (repositório público, criado pelo dono).

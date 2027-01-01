@@ -35,8 +35,11 @@ if (!box) throw new Error('canvas não encontrado');
 const clip = { x: box.x, y: box.y, width: box.width, height: box.height };
 const P = (fx, fy) => [box.x + box.width * fx, box.y + box.height * fy];
 
+// Ferramentas ficam em etapas (só a etapa aberta aparece).
+const STEP = { clean: 'prep', swab: 'prep', push: 'prep', cutter: 'shape', file: 'shape', buff: 'shape', polish: 'paint', detail: 'paint', spread: 'paint' };
 async function tool(name) {
-  await page.click(`[data-tool="${name}"]`);
+  await page.click(`#steps [data-step="${STEP[name]}"]`);
+  await page.click(`.tool[data-tool="${name}"]`);
   await page.waitForTimeout(150);
 }
 async function drag(points, steps = 12) {

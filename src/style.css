@@ -1,11 +1,14 @@
 :root {
   --bg: #140811;
   --panel: rgba(255, 255, 255, 0.06);
+  --panel-strong: rgba(24, 9, 20, 0.72);
   --line: rgba(255, 255, 255, 0.12);
   --gold: #e7c27d;
   --ink: #f7eef2;
   --muted: #b9a3b0;
   --rose: #e0457b;
+  --hot: linear-gradient(135deg, #e0457b, #b3122e);
+  --goldgrad: linear-gradient(135deg, #e7c27d, #c2913f);
 }
 
 * {
@@ -28,12 +31,13 @@ body {
 
 #app {
   height: 100%;
+  height: 100dvh;
   display: flex;
   flex-direction: column;
   max-width: 560px;
   margin: 0 auto;
-  padding: max(8px, env(safe-area-inset-top)) 10px max(8px, env(safe-area-inset-bottom));
-  gap: 8px;
+  padding: max(6px, env(safe-area-inset-top)) 8px max(6px, env(safe-area-inset-bottom));
+  gap: 6px;
 }
 
 button {
@@ -45,29 +49,32 @@ button {
   border-radius: 12px;
   padding: 8px 12px;
   -webkit-tap-highlight-color: transparent;
+  transition: transform 0.08s, background 0.15s;
 }
 
 button:active {
-  transform: scale(0.97);
+  transform: scale(0.95);
 }
 
 .hidden {
   display: none !important;
 }
 
+/* Topo -------------------------------------------------------------------- */
+
 .hud {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 2px 4px;
+  padding: 0 4px;
 }
 
 .brand {
   font-weight: 800;
   letter-spacing: 0.18em;
   color: var(--gold);
-  font-size: 15px;
+  font-size: 14px;
 }
 
 .modes {
@@ -76,15 +83,16 @@ button:active {
 }
 
 .chip {
-  padding: 6px 10px;
+  padding: 5px 11px;
   font-size: 13px;
   border-radius: 999px;
 }
 
 .chip.on,
 .pill.on,
-.tool.on {
-  background: linear-gradient(135deg, #e0457b, #b3122e);
+.tool.on,
+.steps button.on {
+  background: var(--hot);
   border-color: transparent;
   box-shadow: 0 4px 16px rgba(224, 69, 123, 0.35);
 }
@@ -93,13 +101,14 @@ button:active {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  font-size: 12px;
+  font-size: 11px;
+  line-height: 1.15;
 }
 
 .timer {
   font-variant-numeric: tabular-nums;
   font-weight: 700;
-  font-size: 18px;
+  font-size: 17px;
 }
 
 .timer.low {
@@ -111,22 +120,23 @@ button:active {
   font-weight: 600;
 }
 
+/* Pedido da cliente (compacto: a unha é a estrela) ------------------------- */
+
 .brief {
   display: flex;
   gap: 10px;
   align-items: center;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 16px;
-  padding: 8px;
+  border-radius: 14px;
+  padding: 6px 8px;
 }
 
 #targetPreview {
-  width: 40px;
-  height: 66px;
-  object-fit: contain;
+  width: 30px;
+  height: 50px;
   flex: 0 0 auto;
-  border-radius: 10px;
+  border-radius: 8px;
   background: #0c0509;
 }
 
@@ -136,23 +146,47 @@ button:active {
 }
 
 .brief-text h2 {
-  margin: 2px 0;
-  font-size: 17px;
+  margin: 1px 0;
+  font-size: 15px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .brief-text p {
   margin: 0;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--muted);
-  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .label {
-  font-size: 11px;
+  font-size: 10px;
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--gold);
 }
+
+.icon {
+  font-size: 18px;
+  padding: 6px 11px;
+  border-radius: 999px;
+}
+
+.ghost {
+  background: transparent;
+}
+
+.primary {
+  background: var(--goldgrad);
+  color: #2a1606;
+  font-weight: 700;
+  border: none;
+}
+
+/* Cena ---------------------------------------------------------------------- */
 
 #stage {
   flex: 1;
@@ -164,11 +198,196 @@ button:active {
   box-shadow: inset 0 0 40px rgba(0, 0, 0, 0.5);
 }
 
-#stage canvas {
+#stage > canvas {
   display: block;
   width: 100%;
   height: 100%;
   touch-action: none;
+}
+
+#overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* Dedos: flutuando no topo da cena */
+.fingerbar {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  right: 8px;
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  z-index: 2;
+}
+
+.fingerbar::-webkit-scrollbar {
+  display: none;
+}
+
+.fingerbar button {
+  flex: 1 0 auto;
+  font-size: 12px;
+  padding: 5px 8px;
+  border-radius: 999px;
+  background: var(--panel-strong);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.fingerbar button.on {
+  background: var(--goldgrad);
+  color: #2a1606;
+  border-color: transparent;
+  font-weight: 700;
+}
+
+/* Ações: coluna de botões redondos à direita */
+.rail {
+  position: absolute;
+  right: 8px;
+  top: 50px;
+  bottom: 8px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 6px;
+  z-index: 2;
+}
+
+.round {
+  width: 46px;
+  height: 46px;
+  padding: 0;
+  border-radius: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  line-height: 1;
+  gap: 2px;
+  background: var(--panel-strong);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.round span {
+  font-size: 16px;
+}
+
+.round.on {
+  background: var(--hot);
+  border-color: transparent;
+}
+
+.round.primary {
+  background: var(--goldgrad);
+}
+
+#blow.on {
+  background: linear-gradient(135deg, #8fd3ff, #4a8fd6);
+}
+
+/* Zoom: canto de baixo à esquerda */
+.zoom {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  z-index: 2;
+}
+
+.round.small {
+  width: 40px;
+  height: 40px;
+  font-size: 18px;
+}
+
+.uv-glow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  display: grid;
+  place-items: end center;
+  padding-bottom: 14px;
+  background: radial-gradient(70% 60% at 50% 40%, rgba(150, 80, 255, 0.35), rgba(70, 20, 140, 0.55));
+  box-shadow: inset 0 0 60px rgba(170, 110, 255, 0.9);
+  animation: uvpulse 0.9s ease-in-out infinite alternate;
+  z-index: 3;
+}
+
+.uv-glow span {
+  font-size: 13px;
+  letter-spacing: 0.1em;
+  color: #eadcff;
+}
+
+@keyframes uvpulse {
+  from {
+    opacity: 0.75;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* Painel de ferramentas ------------------------------------------------------ */
+
+.dock {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.steps {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 3px;
+}
+
+.steps button {
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 999px;
+  padding: 6px 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.steps button.on {
+  color: var(--ink);
+}
+
+.tools {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.tool {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 10px 4px;
+  border-radius: 14px;
+}
+
+.tool span {
+  font-size: 20px;
 }
 
 .row {
@@ -198,8 +417,8 @@ button:active {
 }
 
 .swatch {
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   padding: 0;
   border-radius: 50%;
   border: 2px solid rgba(255, 255, 255, 0.2);
@@ -211,69 +430,15 @@ button:active {
   transform: scale(1.12);
 }
 
-#overlay {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-}
-
-.uv-glow {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  display: grid;
-  place-items: end center;
-  padding-bottom: 14px;
-  background: radial-gradient(70% 60% at 50% 40%, rgba(150, 80, 255, 0.35), rgba(70, 20, 140, 0.55));
-  box-shadow: inset 0 0 60px rgba(170, 110, 255, 0.9);
-  animation: uvpulse 0.9s ease-in-out infinite alternate;
-}
-
-.uv-glow span {
-  font-size: 13px;
-  letter-spacing: 0.1em;
-  color: #eadcff;
-}
-
-@keyframes uvpulse {
-  from {
-    opacity: 0.75;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-.fingerbar {
-  display: flex;
-  gap: 4px;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.fingerbar::-webkit-scrollbar {
-  display: none;
-}
-
-.fingerbar button {
-  flex: 1 0 auto;
+.hint {
+  margin: 0;
+  min-height: 16px;
   font-size: 12px;
-  padding: 6px 8px;
-  border-radius: 999px;
+  color: var(--muted);
+  text-align: center;
 }
 
-.fingerbar button.on {
-  background: linear-gradient(135deg, #e7c27d, #c2913f);
-  color: #2a1606;
-  border-color: transparent;
-  font-weight: 700;
-}
-
-.fingerbar button.done::after {
-  content: ' ✓';
-}
+/* Resultado ------------------------------------------------------------------ */
 
 .breakdown {
   list-style: none;
@@ -289,56 +454,6 @@ button:active {
 .breakdown b {
   float: right;
   color: var(--ink);
-}
-
-#blow.on {
-  background: linear-gradient(135deg, #8fd3ff, #4a8fd6);
-}
-
-.tools {
-  display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 6px;
-}
-
-.tool {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 1px;
-  font-size: 11px;
-  padding: 5px 2px;
-}
-
-.tool span {
-  font-size: 17px;
-}
-
-.actions {
-  display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 5px;
-}
-
-.actions button {
-  padding: 8px 4px;
-  font-size: 12px;
-}
-
-.actions .primary {
-  grid-column: span 1;
-}
-
-.ghost {
-  background: transparent;
-  font-size: 13px;
-}
-
-.primary {
-  background: linear-gradient(135deg, #e7c27d, #c2913f);
-  color: #2a1606;
-  font-weight: 700;
-  border: none;
 }
 
 .modal {
@@ -379,11 +494,6 @@ button:active {
   margin: 4px 0 8px;
 }
 
-.muted {
-  color: var(--muted);
-  font-size: 13px;
-}
-
 .gold {
   color: var(--gold);
   font-weight: 700;
@@ -398,8 +508,8 @@ button:active {
 .toast {
   position: fixed;
   left: 50%;
-  bottom: 170px;
-  transform: translateX(-50%) translateY(10px);
+  top: 150px;
+  transform: translateX(-50%) translateY(-6px);
   background: rgba(20, 8, 17, 0.92);
   border: 1px solid var(--line);
   padding: 8px 14px;
@@ -409,7 +519,8 @@ button:active {
   transition: opacity 0.2s, transform 0.2s;
   pointer-events: none;
   z-index: 20;
-  white-space: nowrap;
+  max-width: calc(100vw - 32px);
+  text-align: center;
 }
 
 .toast.show {
