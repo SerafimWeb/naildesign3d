@@ -149,6 +149,40 @@ export function makeOrder(prev?: Order): Order {
   return { preset, shape, length, target, mask: shapeMask(shape, length), outline: shapeOutline(shape, length) };
 }
 
+/**
+ * Cores principais do pedido (as que ocupam pelo menos 12% da unha), de 0 a 1.
+ * A cliente usa isso para reagir quando você pega o esmalte: "essa mesmo!" ou "não era essa".
+ */
+export function orderColors(o: Order): [number, number, number][] {
+  const box = designBox(o.length);
+  const w = 24;
+  const h = 40;
+  const cv = document.createElement('canvas');
+  cv.width = w;
+  cv.height = h;
+  const c = cv.getContext('2d');
+  if (!c) return [];
+  c.drawImage(o.target, box.x, box.y, box.w, box.h, 0, 0, w, h);
+  const d = c.getImageData(0, 0, w, h).data;
+  const buckets = new Map<number, { n: number; r: number; g: number; b: number }>();
+  for (let i = 0; i < w * h; i++) {
+    const r = d[i * 4];
+    const g = d[i * 4 + 1];
+    const b = d[i * 4 + 2];
+    const key = ((r >> 5) << 6) | ((g >> 5) << 3) | (b >> 5); // 8 níveis por canal
+    const e = buckets.get(key) ?? { n: 0, r: 0, g: 0, b: 0 };
+    e.n++;
+    e.r += r;
+    e.g += g;
+    e.b += b;
+    buckets.set(key, e);
+  }
+  return [...buckets.values()]
+    .filter((e) => e.n >= w * h * 0.12)
+    .sort((a, b) => b.n - a.n)
+    .map((e) => [e.r / e.n / 255, e.g / e.n / 255, e.b / e.n / 255]);
+}
+
 export function orderTitle(o: Order): string {
   return `${o.preset.name} · ${shapeLabel(o.shape)} · ${LENGTH_LABEL[o.length]}`;
 }

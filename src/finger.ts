@@ -470,6 +470,12 @@ export class Finger {
     for (let i = 0; i < GW * GH; i++) this.cut[i] = d[i * 4 + 3] / 255;
   }
 
+  /** Modo rápido: a cliente chega sem esmalte velho (o tempo vai para formato e pintura). */
+  clearOld(): void {
+    ctx2d(this.old).clearRect(0, 0, TEX_W, TEX_H);
+    this.layersDirty = true;
+  }
+
   setTopcoat(on: boolean): void {
     const changed = this.topcoat !== on;
     this.topcoat = on;

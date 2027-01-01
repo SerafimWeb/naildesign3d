@@ -5,12 +5,13 @@ import { Finger, type Layer, type Snap } from './finger';
 import { WORLD_W, TEX_W } from './anatomy';
 import { Hand, FINGER_NAMES } from './hand';
 import type { Finish } from './paint';
-import { makeOrder, orderTitle, designBox, type Order } from './targets';
+import { makeOrder, orderTitle, designBox, orderColors, type Order } from './targets';
+import { Client, traitLabel } from './client';
 import { scoreHand } from './score';
 import * as sfx from './audio';
 
 type Tool = 'clean' | 'swab' | 'push' | 'cutter' | 'file' | 'buff' | 'polish' | 'detail' | 'spread';
-type Mode = 'desafio' | 'livre';
+type Mode = 'desafio' | 'rapido' | 'livre';
 type Step = 'prep' | 'shape' | 'paint';
 
 // Etapas na ordem do salão: preparar, dar formato, pintar.
@@ -25,6 +26,8 @@ const TOUCH_OFFSET = 56;
 const ZOOM_MAX = 4;
 
 const CHALLENGE_SECONDS = 600; // 10 minutos para as 5 unhas
+const QUICK_SECONDS = 90; // modo rápido: 1 unha
+const PAY_BASE: Record<Mode, number> = { desafio: 50, rapido: 20, livre: 0 }; // moedas por uma nota 100
 const HISTORY_LIMIT = 8;
 const UV_MS = 3500;
 const BLOW_BOOST = 5;
@@ -117,6 +120,7 @@ const state = {
   curing: false,
   blowing: false,
   coins: loadCoins(),
+  quickFinger: 2, // a unha do modo rápido
   lastTool: { prep: 'clean', shape: 'cutter', paint: 'polish' } as Record<Step, Tool>,
 };
 
@@ -124,6 +128,17 @@ const state = {
 const view = { zoom: 1, panX: 0, panY: 0 };
 
 const history: Snap[] = [];
+
+// A cliente da rodada (não existe no modo livre) e o que ela já viu você terminar.
+let client: Client | null = null;
+const painted = new Set<number>();
+const doneFingers = new Set<number>();
+const timed = (): boolean => state.mode !== 'livre';
+
+function hexRgb(hex: string): [number, number, number] {
+  const n = parseInt(hex.slice(1), 16);
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+}
 
 // Cena 3D -----------------------------------------------------------------
 
@@ -301,10 +316,12 @@ function refreshChips(): void {
   el('guide').classList.toggle('on', state.guide);
   el('zoomBox').classList.toggle('hidden', state.active < 0);
   el('toolHint').textContent = state.active < 0 ? 'Toque em um dedo para começar' : HINT[state.tool];
-  el('guide').classList.toggle('hidden', state.mode !== 'desafio');
-  el('btnFinish').classList.toggle('hidden', state.mode !== 'desafio');
-  el('timer').classList.toggle('hidden', state.mode !== 'desafio');
+  el('guide').classList.toggle('hidden', !timed());
+  el('btnFinish').classList.toggle('hidden', !timed());
+  el('timer').classList.toggle('hidden', !timed());
+  fingerBar.classList.toggle('hidden', state.mode === 'rapido');
   el('modeChallenge').classList.toggle('on', state.mode === 'desafio');
+  el('modeQuick').classList.toggle('on', state.mode === 'rapido');
   el('modeFree').classList.toggle('on', state.mode === 'livre');
   el('coins').textContent = `${state.coins} moedas`;
 }
@@ -338,11 +355,16 @@ function drawThumb(): void {
 }
 
 function applyGuide(): void {
-  const pts = state.mode === 'desafio' && state.guide && state.order ? state.order.outline : null;
+  const pts = timed() && state.guide && state.order ? state.order.outline : null;
   for (const f of hand.fingers) f.setGuide(pts);
 }
 
 function focus(i: number): void {
+  const prev = state.active;
+  if (prev >= 0 && prev !== i && painted.has(prev) && !doneFingers.has(prev)) {
+    doneFingers.add(prev);
+    client?.fingerDone();
+  }
   state.active = i;
   view.zoom = 1;
   view.panX = 0;
@@ -354,13 +376,22 @@ function focus(i: number): void {
 // Rodadas -----------------------------------------------------------------
 
 function startRound(): void {
-  if (state.mode === 'desafio') {
+  painted.clear();
+  doneFingers.clear();
+  if (timed()) {
+    const quick = state.mode === 'rapido';
+    const seconds = quick ? QUICK_SECONDS : CHALLENGE_SECONDS;
     state.order = makeOrder(state.order ?? undefined);
-    el('briefLabel').textContent = 'A cliente pediu (nas 5 unhas)';
+    state.quickFinger = 1 + Math.floor(Math.random() * 4); // indicador a mínimo
+    client = new Client(orderColors(state.order), seconds);
+    el('briefLabel').textContent = quick
+      ? `Rápido: ${FINGER_NAMES[state.quickFinger].toLowerCase()} em ${QUICK_SECONDS} s`
+      : 'A cliente pediu (nas 5 unhas)';
     el('targetName').textContent = orderTitle(state.order);
     el('targetDesc').textContent = state.order.preset.desc;
-    state.roundEnd = performance.now() + CHALLENGE_SECONDS * 1000;
+    state.roundEnd = performance.now() + seconds * 1000;
   } else {
+    client = null;
     state.order = null;
     el('briefLabel').textContent = 'Modo livre';
     el('targetName').textContent = 'Crie à vontade';
@@ -372,8 +403,53 @@ function startRound(): void {
   applyGuide();
   el('resultModal').classList.add('hidden');
   drawThumb();
-  focus(-1);
-  toast('Toque em um dedo para começar');
+  showClient();
+  state.active = -1;
+  if (state.mode === 'rapido') {
+    hand.fingers[state.quickFinger].clearOld(); // sem esmalte velho: o tempo vai para formato e pintura
+    selectTool('cutter');
+    focus(state.quickFinger);
+  } else {
+    focus(-1);
+    toast('Toque em um dedo para começar');
+  }
+}
+
+// Cliente na tela ---------------------------------------------------------------
+
+let sayTimer = 0;
+let lastFace = '';
+
+function showClient(): void {
+  el('client').classList.toggle('hidden', !client);
+  el('clientSay').classList.remove('show');
+  lastFace = '';
+  if (!client) return;
+  el('clientName').textContent = client.persona.name;
+  el('clientTrait').textContent = traitLabel(client.trait);
+}
+
+function updateClient(dt: number): void {
+  if (!client || !state.roundActive) return;
+  client.update(dt);
+  const line = client.say();
+  if (line) {
+    const b = el('clientSay');
+    b.textContent = line;
+    b.classList.add('show');
+    window.clearTimeout(sayTimer);
+    sayTimer = window.setTimeout(() => b.classList.remove('show'), 3200);
+  }
+  const face = client.face();
+  if (face !== lastFace) {
+    const f = el('clientFace');
+    f.textContent = face;
+    f.classList.remove('pop');
+    void f.offsetWidth; // reinicia a animação
+    if (lastFace) f.classList.add('pop');
+    lastFace = face;
+  }
+  el('clientMood').style.width = `${Math.round(client.mood)}%`;
 }
 
 function setMode(m: Mode): void {
@@ -392,27 +468,34 @@ function starsFor(total: number): number {
 function finishRound(): void {
   if (!state.roundActive || !state.order) return;
   state.roundActive = false;
-  const s = scoreHand(hand, state.order);
-  const coins = Math.round(s.total / 2);
+  const s = scoreHand(hand, state.order, state.mode === 'rapido' ? [state.quickFinger] : undefined);
+  const stars = starsFor(s.total);
+  // Pagamento pela nota + gorjeta pelo humor e pela personalidade dela.
+  const bill = (client ?? new Client([], 0)).settle(s.total, stars, s.injuries, PAY_BASE[state.mode]);
+  const coins = bill.pay + bill.tip;
   state.coins += coins;
   saveCoins();
 
   el('resultTitle').textContent =
     s.injuries > 1 ? 'A cliente saiu machucada…' : s.total >= 75 ? 'Cliente encantada!' : s.total >= 50 ? 'Bom trabalho' : 'Dá para melhorar';
   el('resultScore').textContent = `${s.total}/100`;
-  const stars = starsFor(s.total);
   el('resultStars').textContent = '★'.repeat(stars) + '☆'.repeat(5 - stars);
+  el('resultFace').textContent = bill.face;
+  el('resultLine').textContent = `"${bill.line}"` + (client ? ` — ${client.persona.name}` : '');
+  el('resultPay').textContent = `+${bill.pay}`;
+  el('resultTip').textContent = bill.tip > 0 ? `+${bill.tip}` : '0';
+  el('clientSay').classList.remove('show');
   const rows: [string, number, number][] = [
     ['Desenho e cor', s.design, 30],
     ['Formato e comprimento', s.shape, 20],
-    ['Harmonia entre as unhas', s.harmony, 15],
+    ...(s.harmony === null ? [] : [['Harmonia entre as unhas', s.harmony, 15] as [string, number, number]]),
     ['Pele limpa', s.clean, 10],
     ['Cutículas', s.cuticle, 10],
     [s.injuries ? `Cuidado (${s.injuries} machucado${s.injuries > 1 ? 's' : ''})` : 'Cuidado', s.care, 10],
     ['Acabamento', s.finish, 5],
   ];
   el('resultBreakdown').innerHTML = rows.map(([k, v, m]) => `<li>${k}<b>${v}/${m}</b></li>`).join('');
-  el('resultCoins').textContent = `+${coins} moedas`;
+  el('resultCoins').textContent = `Total: +${coins} moedas`;
   el('resultModal').classList.remove('hidden');
   sfx.chime();
   refreshChips();
@@ -420,7 +503,7 @@ function finishRound(): void {
 
 function updateTimer(): void {
   const t = el('timer');
-  if (state.mode !== 'desafio') return;
+  if (!timed()) return;
   if (!state.roundActive) {
     t.textContent = '--:--';
     return;
@@ -433,6 +516,7 @@ function updateTimer(): void {
 
 for (const f of hand.fingers) {
   f.onInjury = (reason) => {
+    client?.injured();
     sfx.ouch();
     navigator.vibrate?.([30, 40, 30]);
     toast(reason === 'corte' ? 'Ai! Cortou rente demais. Limpe o sangue.' : 'Ai! Machucou a cutícula. Limpe com o cotonete.');
@@ -653,8 +737,11 @@ dom.addEventListener('pointerdown', (e) => {
     cutEnd = cutStart;
     return;
   }
+  client?.acted();
   if (isBrush(state.tool)) {
     f.beginBrush(state.tool === 'spread' ? null : state.color, state.finish, RADIUS[state.tool]);
+    painted.add(state.active);
+    if (state.tool !== 'spread') client?.pickedColor(hexRgb(state.color));
   }
   const kind = SCRUB[state.tool];
   if (kind) sfx.startScrub(kind);
@@ -734,6 +821,7 @@ el('zoomReset').addEventListener('click', () => {
 
 el('modeChallenge').addEventListener('click', () => setMode('desafio'));
 el('modeFree').addEventListener('click', () => setMode('livre'));
+el('modeQuick').addEventListener('click', () => setMode('rapido'));
 el('newClient').addEventListener('click', () => startRound());
 el('resultNext').addEventListener('click', () => startRound());
 el('btnFinish').addEventListener('click', () => finishRound());
@@ -766,6 +854,7 @@ const blowOn = (e: Event): void => {
   e.preventDefault();
   if (state.blowing) return;
   state.blowing = true;
+  client?.blew();
   blowBtn.classList.add('on');
   sfx.startScrub('blow');
 };
@@ -784,6 +873,7 @@ blowBtn.addEventListener('pointercancel', blowOff);
 el('uv').addEventListener('click', () => {
   if (state.curing) return;
   state.curing = true;
+  client?.uv();
   el('uvGlow').classList.remove('hidden');
   sfx.uvStart();
   window.setTimeout(() => {
@@ -815,6 +905,7 @@ function frame(): void {
   uvLight.position.copy(camLook).add(new THREE.Vector3(0, 0.6, 1.2));
 
   updateTimer();
+  updateClient(dt);
   renderer.render(scene, camera);
   drawOverlay();
   requestAnimationFrame(frame);

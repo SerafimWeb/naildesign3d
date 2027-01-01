@@ -16,6 +16,7 @@
         <div class="brand">NAILPAINT</div>
         <div class="modes">
           <button id="modeChallenge" class="chip on">Desafio</button>
+          <button id="modeQuick" class="chip">Rápido</button>
           <button id="modeFree" class="chip">Livre</button>
         </div>
         <div class="right">
@@ -37,6 +38,18 @@
       <main id="stage">
         <canvas id="overlay"></canvas>
         <nav id="fingerBar" class="fingerbar"></nav>
+
+        <div id="client" class="client hidden" aria-live="polite">
+          <div class="client-card">
+            <span id="clientFace" class="client-face">😊</span>
+            <div class="client-info">
+              <b id="clientName">—</b>
+              <span id="clientTrait"></span>
+              <i class="mood"><i id="clientMood"></i></i>
+            </div>
+          </div>
+          <div id="clientSay" class="say"></div>
+        </div>
 
         <div class="rail" aria-label="Ações">
           <button id="blow" class="round" title="Segure para assoprar"><span>💨</span>Soprar</button>
@@ -99,7 +112,15 @@
         <h2 id="resultTitle"></h2>
         <div id="resultScore" class="big"></div>
         <div id="resultStars" class="stars"></div>
+        <div class="result-client">
+          <span id="resultFace" class="client-face big-face"></span>
+          <p id="resultLine"></p>
+        </div>
         <ul id="resultBreakdown" class="breakdown"></ul>
+        <div class="earn">
+          <span>Serviço <b id="resultPay">+0</b></span>
+          <span>Gorjeta <b id="resultTip">+0</b></span>
+        </div>
         <p id="resultCoins" class="gold"></p>
         <button id="resultNext" class="primary">Próxima cliente</button>
       </div>

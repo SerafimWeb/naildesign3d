@@ -107,7 +107,7 @@ function std(values: number[]): number {
 export interface HandScore {
   design: number; // 0..30  desenho e cor iguais ao pedido
   shape: number; // 0..20  formato e comprimento pedidos
-  harmony: number; // 0..15 unhas combinando entre si
+  harmony: number | null; // 0..15 unhas combinando entre si (null com uma unha só: não se aplica)
   clean: number; // 0..10  pele limpa
   cuticle: number; // 0..10 cutículas feitas
   care: number; // 0..10   sem machucar a cliente
@@ -116,8 +116,10 @@ export interface HandScore {
   injuries: number;
 }
 
-export function scoreHand(hand: Hand, order: Order): HandScore {
-  const st = hand.fingers.map((f) => fingerStats(f, order));
+/** Nota das unhas pedidas (padrão: as 5). Com uma unha só, sem harmonia e o total volta a valer 100. */
+export function scoreHand(hand: Hand, order: Order, only?: number[]): HandScore {
+  const fingers = only ? only.map((i) => hand.fingers[i]) : hand.fingers;
+  const st = fingers.map((f) => fingerStats(f, order));
   const avg = (k: (s: FingerStats) => number): number => st.reduce((s, x) => s + k(x), 0) / st.length;
 
   const design = Math.round(30 * avg((s) => s.design));
@@ -129,15 +131,16 @@ export function scoreHand(hand: Hand, order: Order): HandScore {
   const colDist = avg((s) => Math.hypot(s.color[0] - mean[0], s.color[1] - mean[1], s.color[2] - mean[2]));
   const colH = 1 - Math.min(1, colDist / 0.15);
   const shpH = 1 - Math.min(1, std(st.map((s) => s.shape)) / 0.25);
-  const harmony = Math.round(15 * (0.4 * lenH + 0.3 * colH + 0.3 * shpH));
+  const harmony = st.length > 1 ? Math.round(15 * (0.4 * lenH + 0.3 * colH + 0.3 * shpH)) : null;
 
   const dirty = st.reduce((s, x) => s + x.dirty, 0);
-  const clean = Math.round(10 * Math.max(0, 1 - dirty / 1500));
+  const clean = Math.round(10 * Math.max(0, 1 - dirty / (300 * st.length)));
   const cuticle = Math.round(10 * avg((s) => s.cuticle));
   const injuries = st.reduce((s, x) => s + x.injuries, 0);
   const care = Math.max(0, 10 - 4 * injuries);
   const finish = Math.round(5 * avg((s) => (s.finishOk ? 1 : 0)));
 
+  const sum = design + shape + clean + cuticle + care + finish;
   return {
     design,
     shape,
@@ -146,7 +149,7 @@ export function scoreHand(hand: Hand, order: Order): HandScore {
     cuticle,
     care,
     finish,
-    total: design + shape + harmony + clean + cuticle + care + finish,
+    total: harmony === null ? Math.round((sum * 100) / 85) : sum + harmony,
     injuries,
   };
 }

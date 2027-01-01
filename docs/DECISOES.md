@@ -2,6 +2,14 @@
 
 Registro curto das decisões do projeto. Mais recente no topo.
 
+## 2027-01-01: Cliente com reação e gorjeta, e modo Rápido
+
+- **Cliente (`src/client.ts`):** cada rodada com tempo tem uma cliente com nome e um de 4 jeitos (paciente, exigente, apressada, tagarela). Ela tem humor de 0 a 100, mostrado no rosto e numa barrinha, e fala num balão (no máximo uma fala a cada 3,5 s, para não virar matraca).
+- **O que mexe no humor:** machucar (-20, ou -26 na exigente, com careta na hora); escolher uma cor do pedido (+4) ou fora dele (-5/-8); terminar uma unha (+3); soprar e UV (ela comenta); a demora (cada jeito começa a se irritar num ponto diferente do relógio); ficar parada (depois de 20 s ela reclama).
+- **Pagamento:** serviço = nota × valor base (Desafio 50, Rápido 20). Gorjeta = até 60% do base, escalada pela nota, pelo humor e pelo jeito dela. É zero se o humor ficou abaixo de 20, se a nota foi abaixo de 40 ou se houve mais de um machucado. A tela final mostra o rosto, a frase de despedida, o serviço, a gorjeta e o total.
+- **Modo Rápido:** uma unha só (indicador a mínimo, sorteada) em 90 s. Ela chega sem esmalte velho e já abre no cortador, para o tempo ir para formato e pintura. A nota considera só aquela unha; sem harmonia, as outras partes são reescaladas para 100. Serve como sessão curta de celular e vale menos moeda.
+- **Cores do pedido (`orderColors`):** lidas da própria miniatura do desenho (cores que cobrem 12% ou mais), então a cliente reconhece "a cor certa" em qualquer desenho novo sem cadastro manual.
+
 ## 2027-01-01: Mão nova, corte preciso, zoom, interface e esteira com rollback
 
 - **Pedido do dono:** a mão parecia aleijada; o corte ia além da linha tracejada; quer zoom para trabalhar com capricho, ferramentas mais assertivas, interface e botões melhores; deploy e CI/CD mais inteligentes; plano para viciar, vender e avaliar o Roblox.

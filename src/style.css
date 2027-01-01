@@ -527,3 +527,148 @@ button:active {
   opacity: 1;
   transform: translateX(-50%) translateY(0);
 }
+
+/* Cliente --------------------------------------------------------------------- */
+
+.client {
+  position: absolute;
+  top: 46px;
+  left: 8px;
+  max-width: calc(100% - 76px);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.client-card {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 10px 4px 4px;
+  border-radius: 999px;
+  background: var(--panel-strong);
+  border: 1px solid var(--line);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.client-face {
+  font-size: 26px;
+  line-height: 1;
+  display: inline-block;
+  transition: transform 0.2s;
+}
+
+.client-face.pop {
+  animation: pop 0.45s ease-out;
+}
+
+@keyframes pop {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.35) rotate(-6deg); }
+  100% { transform: scale(1); }
+}
+
+.client-info {
+  display: flex;
+  flex-direction: column;
+  font-size: 11px;
+  line-height: 1.2;
+}
+
+.client-info b {
+  font-size: 12.5px;
+}
+
+.client-info span {
+  color: var(--muted);
+}
+
+.mood {
+  display: block;
+  width: 64px;
+  height: 4px;
+  margin-top: 3px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.mood i {
+  display: block;
+  height: 100%;
+  width: 70%;
+  border-radius: 4px;
+  background: linear-gradient(90deg, #ff6b8a, #e7c27d, #7fe0a8);
+  background-size: 64px 4px;
+  transition: width 0.4s;
+}
+
+.say {
+  position: relative;
+  margin-left: 10px;
+  padding: 7px 12px;
+  border-radius: 14px;
+  background: #fff7fa;
+  color: #3a1430;
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+  opacity: 0;
+  transform: translateY(-4px) scale(0.96);
+  transition: opacity 0.2s, transform 0.2s;
+}
+
+.say::before {
+  content: '';
+  position: absolute;
+  top: -6px;
+  left: 16px;
+  border: 6px solid transparent;
+  border-top: 0;
+  border-bottom-color: #fff7fa;
+}
+
+.say.show {
+  opacity: 1;
+  transform: none;
+}
+
+.result-client {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 4px 0 2px;
+}
+
+.result-client p {
+  margin: 0;
+  font-size: 14px;
+  font-style: italic;
+  color: var(--ink);
+}
+
+.big-face {
+  font-size: 34px;
+}
+
+.earn {
+  display: flex;
+  justify-content: center;
+  gap: 18px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.earn b {
+  color: var(--gold);
+}
+
+/* Modo rápido: sem barra de dedos, a cliente sobe para o topo. */
+.fingerbar.hidden + .client {
+  top: 8px;
+}
