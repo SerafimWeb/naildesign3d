@@ -8,6 +8,7 @@ Registro curto das decisões do projeto. Mais recente no topo.
 - **Hospedagem:** a mesma conta Hostinger do Pauta e do Fé Diária, pasta `domains/selvamkt.com.br/public_html/nail3d`. Build com `--base=/nail3d/`.
 - **Primeiro deploy:** feito por SSH desta máquina (`npm run deploy`), com troca atômica e backup da versão anterior em `~/deploy-backups/nail3d.prev`. O FTP guardado em `serafimweb/.env.deploy` foi recusado (530) e não foi usado.
 - **Esteira:** `.github/workflows/deploy.yml` publica a cada push na `main`. Sem os Secrets `DEPLOY_*` ela só faz o build e avisa.
+- **Repositório SHA-256:** o `naildesign3d` foi criado no GitHub com hash SHA-256. O clone local tem de ser SHA-256 também (`git init --object-format=sha256`), e o `actions/checkout` não funciona (cria clone SHA-1): o workflow faz o checkout à mão.
 - **Segurança:** `public/.htaccess` troca a CSP da raiz do domínio pela do jogo (tudo do próprio site, nada externo). Conferido no Chrome: zero erros no console.
 - **Microfone para assoprar:** agora que há HTTPS, fica possível (próximo passo).
 

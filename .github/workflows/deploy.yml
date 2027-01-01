@@ -27,8 +27,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      # O repositório é SHA-256 e o actions/checkout cria um clone SHA-1 ("couldn't find remote ref"). Checkout à mão,
+      # preso ao commit exato do push. O token vai por cabeçalho (não fica na URL nem no .git/config).
+      - name: Checkout (SHA-256)
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          AUTH=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          git -c http.extraheader="AUTHORIZATION: basic $AUTH" fetch -q --depth 1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+          git log --oneline -1
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
